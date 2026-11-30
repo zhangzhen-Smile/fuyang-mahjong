@@ -959,7 +959,8 @@ function wsError(client, message) {
 }
 
 const server = http.createServer((req, res) => {
-  const target = req.url === "/" ? "/index.html" : req.url;
+  const rawPath = String(req.url || "/").split("?")[0].split("#")[0];
+  const target = rawPath === "/" ? "/index.html" : rawPath;
   const fp = path.join(__dirname, target);
   if (!fp.startsWith(__dirname)) {
     res.statusCode = 403;

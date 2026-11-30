@@ -1,5 +1,8 @@
 node_modules/
-npm-debug.log*
 *.log
-public_url.txt
 .DS_Store
+Thumbs.db
+*.bak
+.env
+.idea/
+.vscode/
