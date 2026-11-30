@@ -976,6 +976,9 @@ const server = http.createServer((req, res) => {
     if (fp.endsWith(".html")) res.setHeader("Content-Type", "text/html; charset=utf-8");
     else if (fp.endsWith(".js")) res.setHeader("Content-Type", "application/javascript; charset=utf-8");
     else if (fp.endsWith(".json")) res.setHeader("Content-Type", "application/json; charset=utf-8");
+    else if (fp.endsWith(".png")) res.setHeader("Content-Type", "image/png");
+    else if (fp.endsWith(".svg")) res.setHeader("Content-Type", "image/svg+xml");
+    else if (fp.endsWith(".css")) res.setHeader("Content-Type", "text/css; charset=utf-8");
     res.end(data);
   });
 });

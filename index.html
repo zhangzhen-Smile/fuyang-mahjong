@@ -35,8 +35,6 @@
   --quick-top:58px;
   --stock-bottom:74px;
   --ui-fs:clamp(11px,1.2vw,13px);
-  --face-fs:clamp(11px,1.5vw,16px);
-  --dpt-face:clamp(9px,1.3vw,12px);
 }
 html,body{width:100%;height:100%;overflow:hidden}
 body{
@@ -164,7 +162,7 @@ body{
 .mr{display:flex;gap:3px;flex-wrap:wrap;justify-content:center;margin-bottom:4px}
 .mg{display:flex;gap:1px;transform-style:preserve-3d}
 .mt,.ht{
-  width:var(--meld-w);height:auto;aspect-ratio:19/27;border-radius:3px;flex-shrink:0;
+  width:var(--meld-w);height:auto;aspect-ratio:19/27;border-radius:3px;flex-shrink:0;position:relative;
   background:
     linear-gradient(145deg,rgba(255,255,255,.5),transparent 40%),
     linear-gradient(155deg,#fffdf6 0%,#f3e7cf 48%,#e5d4b0 100%);
@@ -307,32 +305,17 @@ body{
 }
 .tb-top.win-edge{border-width:2px}
 .mj-face{
-  position:relative;z-index:1;width:86%;height:88%;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;
-  line-height:1;-webkit-user-select:none;user-select:none;pointer-events:none;
+  position:absolute;inset:2px;z-index:1;border-radius:3px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+  -webkit-user-select:none;user-select:none;pointer-events:none;
+  background:#f7efe0;
 }
-.mj-face svg{width:100%;height:100%;display:block}
-.mj-wan,.mj-hon{
-  display:flex;flex-direction:column;align-items:center;justify-content:center;
-  width:100%;height:100%;font-family:"Songti SC","SimSun","STSong","Noto Serif CJK SC","Georgia",serif;
-  font-weight:700;letter-spacing:0;
+.mj-face img{
+  width:100%;height:100%;object-fit:cover;object-position:center;
+  display:block;image-rendering:auto;-webkit-user-drag:none;
 }
-.mj-wan .n{color:#c62828;font-size:1.15em;line-height:1}
-.mj-wan .u{color:#c62828;font-size:.78em;line-height:1;margin-top:.06em}
-.mj-hon .c{font-size:1.35em;line-height:1}
-.mj-hon.hz .c{color:#c62828}
-.mj-hon.hf .c{color:#2e7d32}
-.mj-hon.hb .c{
-  color:transparent;border:2px solid #1565c0;border-radius:2px;
-  width:.72em;height:.95em;display:block;box-sizing:border-box;
-}
-.mj-hon.hw .c{color:#1565c0}
-.t .mj-face{font-size:var(--face-fs)}
-#human-hand .t .mj-face,#win-slot .t .mj-face{font-size:calc(var(--hand-tile-w,var(--tile-w))*0.42)}
-#lz-host .t .mj-face{font-size:11px}
-.tb-top .mj-face{font-size:13px}
-.mt .mj-face,.ht .mj-face{font-size:calc(var(--meld-w)*0.55);width:92%;height:92%}
-.dpt .mj-face{font-size:var(--dpt-face);width:90%;height:90%}
+.dpt .mj-face,.mt .mj-face,.ht .mj-face{inset:1px;border-radius:2px}
+#lz-host .t .mj-face{inset:1px}
 .t .tn,.t .ts,.t .tc{display:none}
 .t.lz{border-color:#e8b84b;box-shadow:0 0 12px rgba(232,184,75,.4),1px 1px 0 #b89868,2px 2px 0 #a18455,3px 3px 0 #8a6f48,4px 5px 12px rgba(0,0,0,.32)}
 .t.nd{
@@ -660,73 +643,24 @@ body{
 <div class="mk s" id="prep-modal"><div class="mb prep-box"><h2>房间准备</h2><div class="sb">创建或加入房间后开始对局</div><div class="prep-form"><input id="nick" class="full" placeholder="昵称" value="玩家"><input id="room-inp" placeholder="房间号"><input id="ai-delay" type="number" min="150" max="3000" step="50" value="2000" placeholder="AI延迟(ms)"><label class="chk"><input id="ai-fill" type="checkbox" checked>AI补位</label><label class="chk"><input id="voice-on" type="checkbox" checked>语音播报</label></div><div class="prep-actions"><button onclick="G.cr()">创建</button><button onclick="G.jr()">加入</button><button onclick="G.s()">开局</button><button onclick="G.cp()">复制房号</button><button class="ghost" onclick="G.pc()">关闭</button></div><span id="conn">未连接</span></div></div>
 <script>
 function st(t){return t.split("_")[0]}function nm(t){return parseInt(t.split("_")[1],10)}function ih(t){return t.charAt(0)==="h"}function dp(t){if(ih(t))return["东","南","西","北","中","发","白"][nm(t)-1];return nm(t)+({wan:"万",tong:"筒",tiao:"条"}[st(t)])}
-function tongDots(n){
-  var layouts={
-    1:[[50,50]],
-    2:[[28,28],[72,72]],
-    3:[[28,28],[50,50],[72,72]],
-    4:[[28,28],[72,28],[28,72],[72,72]],
-    5:[[28,28],[72,28],[50,50],[28,72],[72,72]],
-    6:[[28,22],[72,22],[28,50],[72,50],[28,78],[72,78]],
-    7:[[28,18],[72,18],[28,50],[50,50],[72,50],[28,82],[72,82]],
-    8:[[28,16],[72,16],[28,39],[72,39],[28,61],[72,61],[28,84],[72,84]],
-    9:[[22,18],[50,18],[78,18],[22,50],[50,50],[78,50],[22,82],[50,82],[78,82]]
-  };
-  var pts=layouts[n]||layouts[1],r=n>=8?9:n>=6?10:n===1?14:11,h="";
-  for(var i=0;i<pts.length;i++){
-    var x=pts[i][0],y=pts[i][1];
-    h+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="#c62828"/>';
-    h+='<circle cx="'+x+'" cy="'+y+'" r="'+(r*0.42)+'" fill="#fff8e8"/>';
-    h+='<circle cx="'+x+'" cy="'+y+'" r="'+(r*0.18)+'" fill="#c62828"/>';
-  }
-  return '<svg viewBox="0 0 100 100" aria-hidden="true">'+h+"</svg>";
-}
-function tiaoSticks(n){
-  function stick(x,y,rot){
-    var t=rot?' transform="rotate('+rot+' '+x+' '+y+')"':"";
-    return '<g'+t+'>'+
-      '<rect x="'+(x-5)+'" y="'+(y-18)+'" width="10" height="36" rx="4" fill="#2e7d32"/>'+
-      '<rect x="'+(x-3.2)+'" y="'+(y-15)+'" width="6.4" height="30" rx="3" fill="#66bb6a"/>'+
-      '<ellipse cx="'+x+'" cy="'+(y-14)+'" rx="3.2" ry="2.4" fill="#1b5e20"/>'+
-      '<ellipse cx="'+x+'" cy="'+(y+14)+'" rx="3.2" ry="2.4" fill="#1b5e20"/>'+
-      "</g>";
-  }
-  var h="";
-  if(n===1){
-    h+='<ellipse cx="50" cy="38" rx="16" ry="14" fill="#1565c0"/>';
-    h+='<ellipse cx="50" cy="38" rx="10" ry="8" fill="#90caf9"/>';
-    h+='<circle cx="45" cy="36" r="2" fill="#0d47a1"/><circle cx="55" cy="36" r="2" fill="#0d47a1"/>';
-    h+=stick(50,72,0);
-  }else if(n===2){h+=stick(50,28,0)+stick(50,72,0);}
-  else if(n===3){h+=stick(50,20,0)+stick(50,50,0)+stick(50,80,0);}
-  else if(n===4){h+=stick(32,32,0)+stick(68,32,0)+stick(32,68,0)+stick(68,68,0);}
-  else if(n===5){h+=stick(30,26,0)+stick(70,26,0)+stick(50,50,0)+stick(30,74,0)+stick(70,74,0);}
-  else if(n===6){h+=stick(32,22,0)+stick(68,22,0)+stick(32,50,0)+stick(68,50,0)+stick(32,78,0)+stick(68,78,0);}
-  else if(n===7){h+=stick(28,18,0)+stick(50,18,0)+stick(72,18,0)+stick(50,50,0)+stick(28,82,0)+stick(50,82,0)+stick(72,82,0);}
-  else if(n===8){h+=stick(30,18,0)+stick(70,18,0)+stick(30,40,0)+stick(70,40,0)+stick(30,62,0)+stick(70,62,0)+stick(30,84,0)+stick(70,84,0);}
-  else{h+=stick(22,20,0)+stick(50,20,0)+stick(78,20,0)+stick(22,50,0)+stick(50,50,0)+stick(78,50,0)+stick(22,80,0)+stick(50,80,0)+stick(78,80,0);}
-  return '<svg viewBox="0 0 100 100" aria-hidden="true">'+h+"</svg>";
-}
-function wanFace(n){
-  var nums=["一","二","三","四","五","六","七","八","九"];
-  return '<div class="mj-wan"><span class="n">'+nums[n-1]+'</span><span class="u">萬</span></div>';
-}
-function honorFace(n){
-  var ch=["東","南","西","北","中","發","白"],cls=["hw","hw","hw","hw","hz","hf","hb"];
-  return '<div class="mj-hon '+cls[n-1]+'"><span class="c">'+(n===7?"":ch[n-1])+"</span></div>";
-}
-function faceHTML(t){
-  if(ih(t))return honorFace(nm(t));
-  var u=st(t),n=nm(t);
-  if(u==="wan")return wanFace(n);
-  if(u==="tong")return tongDots(n);
-  if(u==="tiao")return tiaoSticks(n);
-  return "？";
+/* 牌面素材：FluffyStuff riichi-mahjong-tiles（Public Domain / CC0） */
+function tileImgSrc(t){
+  if(ih(t))return "tiles/"+["Ton","Nan","Shaa","Pei","Chun","Hatsu","Haku"][nm(t)-1]+".png";
+  var u=st(t),n=nm(t),pref=u==="wan"?"Man":u==="tong"?"Pin":u==="tiao"?"Sou":null;
+  return pref?("tiles/"+pref+n+".png"):"";
 }
 function putGlyph(e,t){
   var g=document.createElement("div");
   g.className="mj-face";
-  g.innerHTML=faceHTML(t);
+  var src=tileImgSrc(t);
+  if(src){
+    var img=document.createElement("img");
+    img.src=src;img.alt=dp(t);img.draggable=false;img.decoding="async";
+    g.appendChild(img);
+  }else{
+    g.textContent=dp(t);
+  }
+  if(getComputedStyle(e).position==="static")e.style.position="relative";
   e.appendChild(g);
   e.title=dp(t);
   e.setAttribute("aria-label",dp(t));
