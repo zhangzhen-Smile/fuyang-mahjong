@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
 <title>阜阳麻将-联机版</title>
+<link rel="preload" as="image" href="tiles/atlas.webp?v=4" type="image/webp">
+<link rel="preload" as="image" href="tiles/atlas.png?v=4" type="image/png">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -330,9 +332,15 @@ body{
   display:flex;align-items:center;justify-content:center;
   -webkit-user-select:none;user-select:none;pointer-events:none;
   background:#f7efe0;
-  opacity:0;transition:opacity .12s ease;
+  opacity:0;transition:opacity .08s ease;
 }
 .mj-face.ready{opacity:1}
+.mj-face.atlas{
+  background-repeat:no-repeat;
+  background-origin:border-box;
+  background-clip:border-box;
+  image-rendering:auto;
+}
 .mj-face img{
   width:100%;height:100%;object-fit:cover;object-position:center;
   display:block;image-rendering:auto;-webkit-user-drag:none;
@@ -906,9 +914,12 @@ body{
 <div class="mk s" id="prep-modal"><div class="mb prep-box"><h2>房间准备</h2><div class="sb">创建或加入房间后开始对局</div><div class="prep-form"><input id="nick" class="full" placeholder="昵称" value="玩家"><input id="room-inp" placeholder="房间号"><input id="ai-delay" type="number" min="150" max="3000" step="50" value="2000" placeholder="AI延迟(ms)"><label class="chk"><input id="ai-fill" type="checkbox" checked>AI补位</label><label class="chk"><input id="voice-on" type="checkbox" checked>语音播报</label></div><div class="prep-actions"><button onclick="G.cr()">创建</button><button onclick="G.jr()">加入</button><button onclick="G.s()">开局</button><button onclick="G.cp()">复制房号</button><button class="ghost" onclick="G.pc()">关闭</button></div><span id="conn">未连接</span></div></div>
 <script>
 function st(t){return t.split("_")[0]}function nm(t){return parseInt(t.split("_")[1],10)}function ih(t){return t.charAt(0)==="h"}function dp(t){if(ih(t))return["东","南","西","北","中","发","白"][nm(t)-1];return nm(t)+({wan:"万",tong:"筒",tiao:"条"}[st(t)])}
-/* 牌面素材：FluffyStuff riichi-mahjong-tiles（Public Domain / CC0） */
-var TILE_SRC_VER="3";
-var TILE_READY={};
+/* 牌面素材：FluffyStuff riichi-mahjong-tiles（Public Domain / CC0）——单图集精灵 */
+var TILE_SRC_VER="4";
+var TILE_ATLAS={tw:64,th:86,cols:10,rows:4,map:{Man1:{c:0,r:0},Pin1:{c:1,r:0},Sou1:{c:2,r:0},Man2:{c:3,r:0},Pin2:{c:4,r:0},Sou2:{c:5,r:0},Man3:{c:6,r:0},Pin3:{c:7,r:0},Sou3:{c:8,r:0},Man4:{c:9,r:0},Pin4:{c:0,r:1},Sou4:{c:1,r:1},Man5:{c:2,r:1},Pin5:{c:3,r:1},Sou5:{c:4,r:1},Man6:{c:5,r:1},Pin6:{c:6,r:1},Sou6:{c:7,r:1},Man7:{c:8,r:1},Pin7:{c:9,r:1},Sou7:{c:0,r:2},Man8:{c:1,r:2},Pin8:{c:2,r:2},Sou8:{c:3,r:2},Man9:{c:4,r:2},Pin9:{c:5,r:2},Sou9:{c:6,r:2},Ton:{c:7,r:2},Nan:{c:8,r:2},Shaa:{c:9,r:2},Pei:{c:0,r:3},Chun:{c:1,r:3},Hatsu:{c:2,r:3},Haku:{c:3,r:3}}};
+var ATLAS_READY=false,ATLAS_URL="",TILE_READY={};
+function supportsWebp(){try{var c=document.createElement("canvas");return !!(c.getContext&&c.getContext("2d")&&c.toDataURL("image/webp").indexOf("data:image/webp")===0)}catch(_e){return false}}
+function atlasUrl(useWebp){return "tiles/atlas."+(useWebp?"webp":"png")+"?v="+TILE_SRC_VER}
 function allTileFiles(){
   var f=[],i;for(i=1;i<=9;i++){f.push("Man"+i+".png");f.push("Pin"+i+".png");f.push("Sou"+i+".png")}
   return f.concat(["Ton.png","Nan.png","Shaa.png","Pei.png","Chun.png","Hatsu.png","Haku.png"]);
@@ -918,37 +929,63 @@ function tileFileOf(t){
   var u=st(t),n=nm(t),pref=u==="wan"?"Man":u==="tong"?"Pin":u==="tiao"?"Sou":null;
   return pref?(pref+n+".png"):"";
 }
+function tileAtlasKey(t){var f=tileFileOf(t);return f?f.replace(/\.png$/,""):""}
 function tileImgSrc(t){var file=tileFileOf(t);return file?("tiles/"+file+"?v="+TILE_SRC_VER):""}
+function applyAtlasUrlToFaces(){
+  var nodes=document.querySelectorAll(".mj-face.atlas");
+  var url="url(\""+ATLAS_URL+"\")";
+  for(var i=0;i<nodes.length;i++)nodes[i].style.backgroundImage=url;
+}
+function markAtlasFacesReady(){
+  var nodes=document.querySelectorAll(".mj-face.atlas:not(.ready)");
+  for(var i=0;i<nodes.length;i++)nodes[i].classList.add("ready");
+}
 function preloadTiles(){
-  var files=allTileFiles();
-  for(var i=0;i<files.length;i++){
-    (function(file){
-      var src="tiles/"+file+"?v="+TILE_SRC_VER;
-      if(TILE_READY[src])return;
-      var img=new Image();
-      img.decoding="async";
-      img.onload=function(){TILE_READY[src]=true};
-      img.onerror=function(){TILE_READY[src]=true};
-      img.src=src;
-    })(files[i]);
-  }
+  var prefer=supportsWebp();
+  ATLAS_URL=atlasUrl(prefer);
+  var img=new Image();
+  img.decoding="async";
+  function ok(){ATLAS_READY=true;markAtlasFacesReady()}
+  img.onload=ok;
+  img.onerror=function(){
+    if(prefer){
+      ATLAS_URL=atlasUrl(false);
+      applyAtlasUrlToFaces();
+      var img2=new Image();
+      img2.decoding="async";
+      img2.onload=ok;img2.onerror=ok;img2.src=ATLAS_URL;
+      return;
+    }
+    ok();
+  };
+  img.src=ATLAS_URL;
 }
 function putGlyph(e,t){
   var g=document.createElement("div");
   g.className="mj-face";
-  var src=tileImgSrc(t);
-  if(src){
-    var img=document.createElement("img");
-    img.alt=dp(t);img.draggable=false;img.decoding="async";img.loading="eager";
-    function mark(){g.classList.add("ready")}
-    if(TILE_READY[src]){img.src=src;mark()}
-    else{
-      img.onload=mark;img.onerror=mark;img.src=src;
-      if(img.complete&&img.naturalWidth)mark();
-    }
-    g.appendChild(img);
+  var key=tileAtlasKey(t),cell=key&&TILE_ATLAS.map[key];
+  if(cell&&ATLAS_URL){
+    g.classList.add("atlas");
+    g.style.backgroundImage="url(\""+ATLAS_URL+"\")";
+    g.style.backgroundSize=(TILE_ATLAS.cols*100)+"% "+(TILE_ATLAS.rows*100)+"%";
+    g.style.backgroundPosition="calc("+(0-cell.c)+" * 100%) calc("+(0-cell.r)+" * 100%)";
+    if(ATLAS_READY)g.classList.add("ready");
   }else{
-    g.textContent=dp(t);g.classList.add("ready");
+    var src=tileImgSrc(t);
+    if(src){
+      var img=document.createElement("img");
+      img.alt=dp(t);img.draggable=false;img.decoding="async";img.loading="eager";
+      function mark(){g.classList.add("ready")}
+      if(TILE_READY[src]){img.src=src;mark()}
+      else{
+        img.onload=function(){TILE_READY[src]=true;mark()};
+        img.onerror=mark;img.src=src;
+        if(img.complete&&img.naturalWidth){TILE_READY[src]=true;mark()}
+      }
+      g.appendChild(img);
+    }else{
+      g.textContent=dp(t);g.classList.add("ready");
+    }
   }
   if(getComputedStyle(e).position==="static")e.style.position="relative";
   e.appendChild(g);
@@ -956,7 +993,25 @@ function putGlyph(e,t){
   e.setAttribute("aria-label",dp(t));
 }
 preloadTiles();
-var N={ws:null,connected:false,state:null,seat:null,roomId:null,name:"玩家",se:-1,newDrawTile:null,lastEventTs:0,_tt:null,lastDiscardKey:null,animatingDiscardKey:null,discardAnimToken:0,discardAnimRunningKey:null,lastSpokenDiscardKey:null,voiceEnabled:true,audioUnlocked:false,endModalDismissed:false,diceLock:false,_pendingDice:null};
+var N={ws:null,connected:false,state:null,seat:null,roomId:null,name:"玩家",reconnectToken:null,reconnectAttempt:0,reconnectTimer:null,heartbeatTimer:null,lastPongAt:0,manualClose:false,se:-1,newDrawTile:null,lastEventTs:0,_tt:null,lastDiscardKey:null,animatingDiscardKey:null,discardAnimToken:0,discardAnimRunningKey:null,lastSpokenDiscardKey:null,voiceEnabled:true,audioUnlocked:false,endModalDismissed:false,diceLock:false,_pendingDice:null};
+var SESS_KEY="fy_mj_sess_v1";
+function persistSession(){
+  try{
+    if(N.roomId==null||N.seat==null||!N.reconnectToken){sessionStorage.removeItem(SESS_KEY);return}
+    sessionStorage.setItem(SESS_KEY,JSON.stringify({roomId:N.roomId,seat:N.seat,token:N.reconnectToken,name:N.name||"玩家"}));
+  }catch(_e){}
+}
+function restoreSession(){
+  try{
+    var raw=sessionStorage.getItem(SESS_KEY);if(!raw)return;
+    var s=JSON.parse(raw);if(!s||s.roomId==null||s.seat==null||!s.token)return;
+    N.roomId=s.roomId;N.seat=s.seat;N.reconnectToken=s.token;if(s.name)N.name=s.name;
+    var nick=el("nick"),ri=el("room-inp");
+    if(nick&&s.name)nick.value=s.name;
+    if(ri)ri.value=String(s.roomId);
+  }catch(_e){}
+}
+function clearSession(){N.reconnectToken=null;try{sessionStorage.removeItem(SESS_KEY)}catch(_e){}}
 var INITIAL_CHIPS=100;
 function el(id){return document.getElementById(id)}
 function seatIdx(){var s=N.seat;if(s==null)return null;var n=typeof s==="number"?s:parseInt(s,10);return Number.isFinite(n)?n:null}
@@ -1109,8 +1164,120 @@ function unlockAudio(){if(N.audioUnlocked)return;N.audioUnlocked=true;warmupSpee
 function speakText(txt){if(!N.voiceEnabled||!N.audioUnlocked)return;if(!("speechSynthesis" in window))return;try{if(window.speechSynthesis.paused)window.speechSynthesis.resume();window.speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(txt);u.lang="zh-CN";u.rate=1;u.pitch=1;window.speechSynthesis.speak(u)}catch(_e){}}
 function speakDiscard(abs,tile){speakText(dp(tile))}
 function speakEvent(msg){if(!msg)return;if(msg.indexOf("杠上开花")>=0){speakText("杠上开花");return}if(msg.indexOf("暗杠")>=0){speakText("暗杠");return}if(msg.indexOf(" 杠 ")>=0||msg.indexOf("杠 ")>=0){speakText("杠");return}if(msg.indexOf("点炮胡")>=0||msg.indexOf("自摸胡牌")>=0){speakText("胡");return}if(msg.indexOf("碰 ")>=0||msg.indexOf(" 碰")>=0){speakText("碰");return}}
-function connect(){if(N.ws&&N.connected)return;var u=(location.protocol==="https:"?"wss://":"ws://")+location.host;N.ws=new WebSocket(u);setConn("连接中...");N.ws.onopen=function(){N.connected=true;setConn("已连接 "+u)};N.ws.onclose=function(){N.connected=false;setConn("连接断开")};N.ws.onerror=function(){setConn("连接失败")};N.ws.onmessage=function(e){var m=JSON.parse(e.data);if(m.type==="joined"){N.roomId=m.payload.roomId;N.seat=m.payload.seat;el("room-inp").value=N.roomId;toast("已加入房间 "+N.roomId);var pm=el("prep-modal");if(pm)pm.classList.remove("s")}if(m.type==="error")toast(m.payload.message||"操作失败");if(m.type==="state")consumeState(m.payload);};}
-function send(t,p){if(!N.ws||N.ws.readyState!==1){toast("未连接服务器");return}N.ws.send(JSON.stringify({type:t,payload:p||{}}))}
+function stopHeartbeat(){if(N.heartbeatTimer){clearInterval(N.heartbeatTimer);N.heartbeatTimer=null}}
+function startHeartbeat(){
+  stopHeartbeat();
+  N.lastPongAt=Date.now();
+  N.heartbeatTimer=setInterval(function(){
+    if(!N.ws||N.ws.readyState!==1)return;
+    if(Date.now()-N.lastPongAt>45000){
+      setConn("心跳超时，重连中...");
+      try{N.ws.close()}catch(_e){}
+      return;
+    }
+    try{N.ws.send(JSON.stringify({type:"ping",payload:{t:Date.now()}}))}catch(_e){}
+  },15000);
+}
+function clearReconnectTimer(){if(N.reconnectTimer){clearTimeout(N.reconnectTimer);N.reconnectTimer=null}}
+function scheduleReconnect(reason){
+  if(N.manualClose)return;
+  if(N.reconnectTimer)return;
+  if(N.ws&&(N.ws.readyState===0||N.ws.readyState===1))return;
+  var attempt=N.reconnectAttempt||0;
+  var delay=Math.min(12000,Math.floor(600*Math.pow(1.55,attempt)));
+  N.reconnectAttempt=attempt+1;
+  setConn((reason||"连接断开")+"，"+Math.round(delay/100)/10+"s后重连...");
+  N.reconnectTimer=setTimeout(function(){
+    N.reconnectTimer=null;
+    connect(true);
+  },delay);
+}
+function tryResumeRoom(){
+  if(N.roomId==null||N.seat==null||!N.reconnectToken)return;
+  if(!N.ws||N.ws.readyState!==1)return;
+  N.ws.send(JSON.stringify({type:"reconnect",payload:{roomId:N.roomId,seat:N.seat,token:N.reconnectToken,name:N.name||"玩家"}}));
+}
+var pendingMsgs=[];
+function flushPending(){
+  if(!N.ws||N.ws.readyState!==1||!pendingMsgs.length)return;
+  var q=pendingMsgs.slice();pendingMsgs=[];
+  for(var i=0;i<q.length;i++)N.ws.send(JSON.stringify(q[i]));
+}
+function connect(force){
+  if(!force&&N.ws&&(N.ws.readyState===0||N.ws.readyState===1))return;
+  clearReconnectTimer();
+  N.manualClose=false;
+  if(N.ws){
+    try{N.ws.onopen=null;N.ws.onclose=null;N.ws.onerror=null;N.ws.onmessage=null;if(N.ws.readyState<=1)N.ws.close()}catch(_e){}
+    N.ws=null;
+  }
+  var u=(location.protocol==="https:"?"wss://":"ws://")+location.host;
+  var ws=new WebSocket(u);
+  N.ws=ws;
+  N.connected=false;
+  setConn("连接中...");
+  ws.onopen=function(){
+    if(N.ws!==ws)return;
+    N.connected=true;
+    N.reconnectAttempt=0;
+    clearReconnectTimer();
+    setConn("已连接");
+    startHeartbeat();
+    flushPending();
+    tryResumeRoom();
+  };
+  ws.onclose=function(){
+    if(N.ws!==ws)return;
+    N.connected=false;
+    stopHeartbeat();
+    N.ws=null;
+    if(N.manualClose){setConn("已断开");return}
+    scheduleReconnect("连接断开");
+  };
+  ws.onerror=function(){
+    if(N.ws!==ws)return;
+    setConn("连接异常");
+  };
+  ws.onmessage=function(e){
+    if(N.ws!==ws)return;
+    var m;try{m=JSON.parse(e.data)}catch(_e){return}
+    if(m.type==="pong"){N.lastPongAt=Date.now();return}
+    if(m.type==="joined"){
+      N.roomId=m.payload.roomId;
+      N.seat=m.payload.seat;
+      if(m.payload.reconnectToken)N.reconnectToken=m.payload.reconnectToken;
+      persistSession();
+      var ri=el("room-inp");if(ri)ri.value=N.roomId;
+      if(m.payload.reconnected)toast("已重新连上房间 "+N.roomId);
+      else toast("已加入房间 "+N.roomId);
+      var pm=el("prep-modal");if(pm)pm.classList.remove("s");
+    }
+    if(m.type==="error"){
+      var msg=m.payload&&m.payload.message?m.payload.message:"操作失败";
+      toast(msg);
+      if(/重连凭证无效|房间不存在/.test(msg)){
+        clearSession();
+        N.roomId=null;N.seat=null;
+      }
+    }
+    if(m.type==="state")consumeState(m.payload);
+  };
+}
+function send(t,p){
+  var msg={type:t,payload:p||{}};
+  if(!N.ws||N.ws.readyState!==1){
+    if(t==="createRoom"||t==="joinRoom"||t==="startGame"||t==="reconnect"){
+      pendingMsgs.push(msg);
+      if(!N.ws||N.ws.readyState>1)connect(true);
+      else connect();
+      return;
+    }
+    toast("未连接服务器，正在重连...");
+    scheduleReconnect("未连接");
+    return;
+  }
+  N.ws.send(JSON.stringify(msg));
+}
 function consumeState(s){var o=N.state;if(o&&o.hand&&s.hand&&s.hand.length===o.hand.length+1){var c={},d;for(var i=0;i<o.hand.length;i++)c[o.hand[i]]=(c[o.hand[i]]||0)+1;for(var j=0;j<s.hand.length;j++){d=s.hand[j];c[d]=(c[d]||0)-1}for(var k in c)if(c[k]===-1){N.newDrawTile=k;break}}if(o&&o.hand&&s.hand&&s.hand.length<=o.hand.length)N.newDrawTile=null;var prevDice=o&&o.dice?diceKey(o.dice):"";var nextDice=s&&s.dice?diceKey(s.dice):"";var showDice=!!(s&&s.dice&&s.phase==="playing"&&nextDice&&nextDice!==prevDice&&(!o||o.phase!=="playing"||prevDice!==nextDice));N.state=s;if(s.phase!=="ended")N.endModalDismissed=false;else if(o&&o.phase!=="ended")N.endModalDismissed=false;setAiConfig(s.aiConfig);if(s.phase==="playing"){var pm=el("prep-modal");if(pm)pm.classList.remove("s")}if(s.events&&s.events.length){var ev=s.events[s.events.length-1];if(ev.ts>N.lastEventTs){N.lastEventTs=ev.ts;var skipToast=showDice&&ev.message&&(/掷骰|定庄|开牌|续庄|连庄/.test(ev.message));if(!skipToast){toast(ev.message);speakEvent(ev.message)}}}if(showDice){setDiceLock(true);N._pendingDice=s.dice;N._handKey=null;N._handTilesKey=null;render();playDiceReveal(s.dice);return}render();}
 function renderNames(){if(!N.state||!N.state.players)return;var lb=["lb-u","lb-r","lb-t","lb-l"];for(var r=0;r<4;r++){var a=mapAbs(r),p=N.state.players[a],x=el(lb[r]);if(!p||!x)continue;var tag=p.isAI?"[AI]":"";var ch=chipAtSeat(a);var txt=(r===0?"你":"玩家"+(a+1))+"："+p.name+tag+(p.connected?"":"(离线)")+"|"+ch;if(x.dataset.nm===txt)continue;x.dataset.nm=txt;x.innerHTML='<span class="lab-line"><span class="dot"></span>'+(r===0?"你":"玩家"+(a+1))+"："+p.name+tag+(p.connected?"":"(离线)")+'</span><span class="chip-val">💰'+ch+"</span>"}}
 function renderTop(){if(!N.state)return;el("rnd").textContent=N.state.round||1;el("dlr").textContent=["东","南","西","北"][rel(N.state.dealer||0)];el("flip-lbl").textContent=N.diceLock?"?":(N.state.flipTile?dp(N.state.flipTile):"?");var lzH=el("lz-host");if(lzH){var lzKey=N.diceLock?"lock":(N.state.laizi||"?");if(lzH.dataset.lz!==lzKey){lzH.dataset.lz=lzKey;lzH.innerHTML="";if(!N.diceLock&&N.state.laizi){var lt=document.createElement("div");lt.className="t lz";fillTileFace(lt,N.state.laizi);lzH.appendChild(lt)}else{var ph=document.createElement("span");ph.className="val";ph.textContent="?";lzH.appendChild(ph)}}}el("wall").textContent=N.diceLock?"--":(N.state.wallLeft||0);updateDiceChip();if(N.diceLock)el("turn-info").textContent="掷骰中，稍后发牌";else if(N.state.phase==="lobby")el("turn-info").textContent="房间 "+(N.roomId||"-")+" 等待开局";else if(N.state.phase==="playing")el("turn-info").textContent=(rel(N.state.current)===0?"你的":"其他玩家")+"回合";else el("turn-info").textContent="本局结束";var ls=["lb-u","lb-r","lb-t","lb-l"];for(var i=0;i<4;i++){var e=el(ls[i]);if(e){if(!N.diceLock&&N.state.phase==="playing"&&rel(N.state.current)===i)e.classList.add("act");else e.classList.remove("act")}}}
@@ -1299,7 +1466,7 @@ function renderTileHint(){
   if(!any)list.innerHTML='<div style="grid-column:1/-1;color:#c8b898;padding:10px 0">当前可见信息下，已无可见剩余牌</div>';
   el("tile-modal").classList.add("s");
 }
-var G=new function(){this.hi=function(){renderTileHint()};this.thc=function(){el("tile-modal").classList.remove("s")};this.cec=function(){N.endModalDismissed=true;render()};this.op=function(){var m=el("prep-modal");if(m)m.classList.add("s")};this.pc=function(){var m=el("prep-modal");if(m)m.classList.remove("s")};this.oc=function(i){N.se=N.se===i?-1:i;N._handKey=null;updateHandSelection()};this.cr=function(){connect();N.name=el("nick").value||"玩家";send("createRoom",Object.assign({name:N.name},aiConfig()))};this.jr=function(){connect();N.name=el("nick").value||"玩家";send("joinRoom",{name:N.name,roomId:el("room-inp").value})};this.s=function(){if(!N.connected)connect();send("startGame",aiConfig())};this.d=function(){if(N.se<0){toast("请先选一张牌");return}send("actionDiscard",{index:N.se});N.se=-1};this.hu=function(){send("actionHu",{})};this.p=function(){send("actionPeng",{})};this.g=function(){if(N.se>=0){send("actionGang",{index:N.se});return}var h=(N.state&&Array.isArray(N.state.hand))?N.state.hand:[],cnt={},i=0;for(i=0;i<h.length;i++)cnt[h[i]]=(cnt[h[i]]||0)+1;var ks=[];for(var k in cnt)if(cnt[k]===4)ks.push(k);if(ks.length===1){send("actionGang",{index:h.indexOf(ks[0])});return}if(ks.length>1){toast("你有多张可杠牌，请先点选其中一张");return}send("actionGang",{})};this.x=function(){send("actionPass",{})};this.cp=function(){var r=(N.roomId||el("room-inp").value||"").trim();if(!r){toast("暂无房间号");return}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(r).then(function(){toast("已复制房间号 "+r)}).catch(function(){toast("复制失败，请手动复制")})}else{var i=el("room-inp");i.focus();i.select();try{document.execCommand("copy");toast("已复制房间号 "+r)}catch(_e){toast("复制失败，请手动复制")}}}};
+var G=new function(){this.hi=function(){renderTileHint()};this.thc=function(){el("tile-modal").classList.remove("s")};this.cec=function(){N.endModalDismissed=true;render()};this.op=function(){var m=el("prep-modal");if(m)m.classList.add("s")};this.pc=function(){var m=el("prep-modal");if(m)m.classList.remove("s")};this.oc=function(i){N.se=N.se===i?-1:i;N._handKey=null;updateHandSelection()};this.cr=function(){N.name=el("nick").value||"玩家";clearSession();N.roomId=null;N.seat=null;pendingMsgs=[];send("createRoom",Object.assign({name:N.name},aiConfig()))};this.jr=function(){N.name=el("nick").value||"玩家";clearSession();N.roomId=null;N.seat=null;pendingMsgs=[];send("joinRoom",{name:N.name,roomId:el("room-inp").value})};this.s=function(){send("startGame",aiConfig())};this.d=function(){if(N.se<0){toast("请先选一张牌");return}send("actionDiscard",{index:N.se});N.se=-1};this.hu=function(){send("actionHu",{})};this.p=function(){send("actionPeng",{})};this.g=function(){if(N.se>=0){send("actionGang",{index:N.se});return}var h=(N.state&&Array.isArray(N.state.hand))?N.state.hand:[],cnt={},i=0;for(i=0;i<h.length;i++)cnt[h[i]]=(cnt[h[i]]||0)+1;var ks=[];for(var k in cnt)if(cnt[k]===4)ks.push(k);if(ks.length===1){send("actionGang",{index:h.indexOf(ks[0])});return}if(ks.length>1){toast("你有多张可杠牌，请先点选其中一张");return}send("actionGang",{})};this.x=function(){send("actionPass",{})};this.cp=function(){var r=(N.roomId||el("room-inp").value||"").trim();if(!r){toast("暂无房间号");return}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(r).then(function(){toast("已复制房间号 "+r)}).catch(function(){toast("复制失败，请手动复制")})}else{var i=el("room-inp");i.focus();i.select();try{document.execCommand("copy");toast("已复制房间号 "+r)}catch(_e){toast("复制失败，请手动复制")}}}};
 function showActs(a){
   var hu=el("btn-hu"),peng=el("btn-peng"),discard=el("btn-discard"),pass=el("btn-pass"),gang=el("btn-gang"),hint=el("btn-hint");
   var canHu=a.indexOf("hu")>=0;
@@ -1363,9 +1530,21 @@ document.addEventListener("click",unlockAudio,{once:true,passive:true});
 document.addEventListener("keydown",unlockAudio,{once:true});
 window.addEventListener("orientationchange",function(){N._handFitKey=null;N._needHandFit=true;scheduleFitTiles(true);if(window.matchMedia&&window.matchMedia("(orientation:portrait)").matches)tryAutoLandscape()});
 window.addEventListener("resize",function(){clearTimeout(N._fitT);N._fitT=setTimeout(function(){N._handFitKey=null;N._needHandFit=true;scheduleFitTiles(true)},120)});
-document.addEventListener("visibilitychange",function(){if(document.hidden)return;if(!("speechSynthesis" in window))return;try{window.speechSynthesis.resume()}catch(_e){}});
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden)return;
+  if("speechSynthesis" in window){try{window.speechSynthesis.resume()}catch(_e){}}
+  if(!N.ws||N.ws.readyState!==1){
+    N.reconnectAttempt=0;
+    connect(true);
+  }else if(Date.now()-N.lastPongAt>20000){
+    try{N.ws.send(JSON.stringify({type:"ping",payload:{t:Date.now()}}))}catch(_e){connect(true)}
+  }
+});
+window.addEventListener("online",function(){N.reconnectAttempt=0;connect(true)});
+window.addEventListener("pageshow",function(ev){if(ev.persisted||!N.connected){N.reconnectAttempt=0;connect(true)}});
 var v=el("voice-on");if(v){N.voiceEnabled=!!v.checked;v.addEventListener("change",function(){N.voiceEnabled=!!v.checked})}
 setTimeout(function(){tryAutoLandscape();N._needHandFit=true;scheduleFitTiles(true)},120);
+restoreSession();
 connect();
 </script>
 </body>

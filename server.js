@@ -613,6 +613,10 @@ function makeRoomId() {
   return out;
 }
 
+function makeReconnectToken() {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 class MahjongRoom {
   constructor(roomId) {
     this.roomId = roomId;
@@ -744,6 +748,7 @@ class MahjongRoom {
       name: (name || `玩家${seat + 1}`).slice(0, 12),
       connected: true,
       isAI: false,
+      reconnectToken: makeReconnectToken(),
     };
     client.roomId = this.roomId;
     client.seat = seat;
@@ -759,6 +764,32 @@ class MahjongRoom {
         p.client = null;
       }
     }
+  }
+
+  reconnectPlayer(client, seat, token, name) {
+    const s = Number(seat);
+    if (!Number.isInteger(s) || s < 0 || s > 3) return { ok: false, err: "座位无效" };
+    const p = this.players[s];
+    if (!p || p.isAI) return { ok: false, err: "座位不存在或已被占用" };
+    if (!p.reconnectToken || p.reconnectToken !== String(token || "")) {
+      return { ok: false, err: "重连凭证无效，请重新加入房间" };
+    }
+    const old = p.client;
+    p.client = client;
+    p.id = client.id;
+    p.connected = true;
+    if (name) p.name = String(name).slice(0, 12);
+    client.roomId = this.roomId;
+    client.seat = s;
+    if (old && old !== client && old.ws && old.ws.readyState <= 1) {
+      try {
+        old.ws.close(4000, "replaced");
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+    this.addEvent(`${p.name} 重新连线`);
+    return { ok: true, seat: s, reconnectToken: p.reconnectToken };
   }
 
   isFull() {
@@ -1560,15 +1591,27 @@ const server = http.createServer((req, res) => {
     else if (fp.endsWith(".js")) res.setHeader("Content-Type", "application/javascript; charset=utf-8");
     else if (fp.endsWith(".json")) res.setHeader("Content-Type", "application/json; charset=utf-8");
     else if (fp.endsWith(".png")) res.setHeader("Content-Type", "image/png");
+    else if (fp.endsWith(".webp")) res.setHeader("Content-Type", "image/webp");
     else if (fp.endsWith(".svg")) res.setHeader("Content-Type", "image/svg+xml");
     else if (fp.endsWith(".css")) res.setHeader("Content-Type", "text/css; charset=utf-8");
+    if (/\.(?:png|webp|svg|jpg|jpeg|gif|woff2?)$/i.test(fp)) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (fp.endsWith(".html")) {
+      res.setHeader("Cache-Control", "no-cache");
+    }
     res.end(data);
   });
 });
 
+const WS_HEARTBEAT_MS = 25000;
+
 const wss = new WebSocketServer({ server });
 wss.on("connection", (ws) => {
   const client = { id: `c${nextClientId++}`, ws, roomId: null, seat: null };
+  ws.isAlive = true;
+  ws.on("pong", () => {
+    ws.isAlive = true;
+  });
 
   ws.on("message", (buf) => {
     let msg;
@@ -1581,6 +1624,12 @@ wss.on("connection", (ws) => {
     const type = msg.type;
     const payload = msg.payload || {};
 
+    if (type === "ping") {
+      ws.isAlive = true;
+      send(client, "pong", { t: Date.now() });
+      return;
+    }
+
     if (type === "createRoom") {
       if (client.roomId) return wsError(client, "你已在房间中");
       let roomId = makeRoomId();
@@ -1588,7 +1637,13 @@ wss.on("connection", (ws) => {
       const room = getOrCreateRoom(roomId);
       room.addPlayer(client, payload.name || "房主");
       room.applyConfig(payload);
-      send(client, "joined", { roomId, seat: client.seat });
+      const p = room.players[client.seat];
+      send(client, "joined", {
+        roomId,
+        seat: client.seat,
+        reconnectToken: p && p.reconnectToken,
+        reconnected: false,
+      });
       broadcastState(room);
       return;
     }
@@ -1601,8 +1656,32 @@ wss.on("connection", (ws) => {
       if (room.phase !== "lobby") return wsError(client, "牌局进行中，暂不支持中途加入");
       const seat = room.addPlayer(client, payload.name || "玩家");
       if (seat === null) return wsError(client, "房间已满");
-      send(client, "joined", { roomId, seat });
+      const p = room.players[seat];
+      send(client, "joined", {
+        roomId,
+        seat,
+        reconnectToken: p && p.reconnectToken,
+        reconnected: false,
+      });
       broadcastState(room);
+      return;
+    }
+
+    if (type === "reconnect") {
+      if (client.roomId) return wsError(client, "你已在房间中");
+      const roomId = String(payload.roomId || "").toUpperCase().trim();
+      if (!roomId || !rooms.has(roomId)) return wsError(client, "房间不存在或已解散");
+      const room = rooms.get(roomId);
+      const result = room.reconnectPlayer(client, payload.seat, payload.token, payload.name);
+      if (!result.ok) return wsError(client, result.err || "重连失败");
+      send(client, "joined", {
+        roomId,
+        seat: result.seat,
+        reconnectToken: result.reconnectToken,
+        reconnected: true,
+      });
+      broadcastState(room);
+      scheduleAiStep(room, room.getAiDelayMs());
       return;
     }
 
@@ -1643,12 +1722,39 @@ wss.on("connection", (ws) => {
   ws.on("close", () => {
     if (!client.roomId || !rooms.has(client.roomId)) return;
     const room = rooms.get(client.roomId);
-    room.removePlayer(client.id);
-    room.addEvent(`座位${client.seat + 1} 断开连接`);
-    broadcastState(room);
-    scheduleAiStep(room, room.getAiDelayMs());
+    const p = room.players[client.seat];
+    // 仅当前仍绑定本连接时才标离线（避免被重连顶替后误踢）
+    if (p && p.client === client) {
+      room.removePlayer(client.id);
+      room.addEvent(`座位${client.seat + 1} 断开连接`);
+      broadcastState(room);
+      scheduleAiStep(room, room.getAiDelayMs());
+    }
   });
 });
+
+setInterval(() => {
+  wss.clients.forEach((ws) => {
+    if (ws.isAlive === false) {
+      try {
+        ws.terminate();
+      } catch (_e) {
+        /* ignore */
+      }
+      return;
+    }
+    ws.isAlive = false;
+    try {
+      ws.ping();
+    } catch (_e) {
+      try {
+        ws.terminate();
+      } catch (_e2) {
+        /* ignore */
+      }
+    }
+  });
+}, WS_HEARTBEAT_MS);
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Mahjong server running at http://0.0.0.0:${PORT}`);
