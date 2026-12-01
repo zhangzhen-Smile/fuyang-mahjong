@@ -21,7 +21,9 @@ function computeLayout(W, H) {
   const aiH = Math.round(aiW * (27 / 19));
   const uiFs = Math.max(11, Math.min(13, Math.round(short * 0.027)));
 
-  const topSeatH = Math.max(52, Math.round((H - topbarH - actH - bottomH) * 0.24));
+  // 对家区略增高，避免手牌/副露挤进中央牌河被桌面盖住
+  const midH = Math.max(80, H - topbarH - actH - bottomH);
+  const topSeatH = Math.max(64, Math.min(Math.round(midH * 0.34), Math.round(H * 0.22)));
   const areas = {
     topbar: { x: 0, y: 0, w: W, h: topbarH },
     left: { x: 0, y: topbarH, w: side, h: H - topbarH - actH },

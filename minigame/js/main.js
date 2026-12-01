@@ -64,6 +64,14 @@ const state = {
   swipe: null,
   lastDiceKey: "",
   lastSpokenDiscardKey: null,
+  /** 出牌飞入中央 / 下家再出时向两侧散开 */
+  discardAnim: {
+    focusKey: null,
+    focusTile: null,
+    focusSeat: -1,
+    focusBorn: 0,
+    spread: []
+  },
   openingHold: false,
   /** 冷启动读到的可续局会话；需用户点「继续上局」才重连，避免一打开就进房/掷骰 */
   pendingSession: null,
@@ -78,7 +86,10 @@ function seatAbsName(abs) {
   return (p && p.name) || ["东", "南", "西", "北"][abs] || ("座位" + abs);
 }
 function seatViewName(abs) {
-  return ["你", "右家", "对家", "左家"][rel(abs)] || ("座位" + abs);
+  return ["你", "下家", "对家", "上家"][rel(abs)] || ("座位" + abs);
+}
+function relSeatTitle(r) {
+  return ["你", "下家", "对家", "上家"][r] || "座位";
 }
 function seatRoleFromDealer(abs) {
   if (!state.game) return "座位";
@@ -262,8 +273,10 @@ function updateTurnInfo(g) {
   if (Dice.lock) state.turnInfo = "掷骰中，稍后发牌";
   else if (g.phase === "lobby") state.turnInfo = "等待开局";
   else if (g.phase === "ended") state.turnInfo = "本局结束";
-  else if (g.phase === "playing") state.turnInfo = rel(g.current) === 0 ? "你的回合" : "其他玩家回合";
-  else state.turnInfo = "对局中";
+  else if (g.phase === "playing") {
+    const r = rel(g.current);
+    state.turnInfo = r === 0 ? "你的回合" : (relSeatTitle(r) + "回合");
+  } else state.turnInfo = "对局中";
 }
 
 /** 开局瞬间：尚无出牌/副露，才适合播掷骰仪式 */
@@ -357,6 +370,7 @@ const net = createNet({
         state.showHint = false;
         state.openingHold = true;
         state.lastSpokenDiscardKey = null;
+        state.discardAnim = { focusKey: null, focusTile: null, focusSeat: -1, focusBorn: 0, spread: [] };
         Dice.start(s.dice, s.round);
       }
       if (s && s.phase === "ended" && prev && prev.phase !== "ended") {
@@ -663,36 +677,17 @@ function drawTopbar(g) {
   }
 
   const online = state.conn.indexOf("已连接") >= 0;
+  const toastOn = !!(state.toast && Date.now() < state.toastUntil);
   ctx.textAlign = "right";
-  ctx.fillStyle = "#ffe7a8";
-  ctx.font = "bold " + L.uiFs + "px sans-serif";
-  ctx.fillText(state.turnInfo, W - 14, a.h / 2 - 7);
+  // 顶栏提示弹框出现时，右侧回合文案让位，避免叠字
+  if (!toastOn) {
+    ctx.fillStyle = "#ffe7a8";
+    ctx.font = "bold " + L.uiFs + "px sans-serif";
+    ctx.fillText(state.turnInfo, W - 14, a.h / 2 - 7);
+  }
   ctx.fillStyle = online ? "#7ddea8" : "#c8b898";
   ctx.font = "10px sans-serif";
-  ctx.fillText(state.conn, W - 14, a.h / 2 + 9);
-}
-
-function drawPlayerLabel(text, x, y, active, align) {
-  ctx.save();
-  ctx.font = "11px sans-serif";
-  const tw = Math.min(ctx.measureText(text).width + 18, L.areas.top.w * 0.9);
-  const th = 22;
-  let lx = x;
-  if (align === "center") lx = x - tw / 2;
-  if (align === "right") lx = x - tw;
-  fillRound(lx, y - th / 2, tw, th, 11, active ? "rgba(232,184,75,.3)" : "rgba(0,0,0,.4)", active ? "rgba(232,184,75,.5)" : "rgba(255,255,255,.08)", 1);
-  if (active) {
-    ctx.fillStyle = "#ffd27a";
-    ctx.beginPath();
-    ctx.arc(lx + 9, y, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.fillStyle = active ? "#fff3cc" : "#e4d6b8";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  const label = text.length > 22 ? text.slice(0, 21) + "…" : text;
-  ctx.fillText(label, lx + (active ? 16 : 9), y);
-  ctx.restore();
+  ctx.fillText(state.conn, W - 14, a.h / 2 + (toastOn ? 0 : 9));
 }
 
 function chipOf(g, abs) {
@@ -703,14 +698,236 @@ function chipOf(g, abs) {
   return 100;
 }
 
-function playerCaption(g, r) {
+/** 金色筹码图标 */
+function drawChipIcon(x, y, r) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 1, x, y, r);
+  g.addColorStop(0, "#ffe7a0");
+  g.addColorStop(0.55, "#e8b84b");
+  g.addColorStop(1, "#a87418");
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,245,200,.85)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, Math.max(2.5, r * 0.45), 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(120,70,10,.55)";
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * 座位角标：上家/对家/下家/你 + 筹码图标与数量（AI 仅标 AI，不再用左右家）
+ */
+function drawSeatBadge(g, r, x, y, align) {
   const abs = mapAbs(r);
   const p = g.players && g.players[abs];
-  const who = ["你", "右家", "对家", "左家"][r];
-  const name = (p && p.name) || who;
-  const tag = p && p.isAI ? "·AI" : "";
-  const off = p && !p.connected ? "·离线" : "";
-  return who + " " + name + tag + off + "  " + chipOf(g, abs) + "筹";
+  const who = relSeatTitle(r);
+  const chips = chipOf(g, abs);
+  const active = g.phase === "playing" && rel(g.current) === r;
+  const isAI = !!(p && p.isAI);
+  const offline = !!(p && p.connected === false);
+  const chipText = String(chips);
+
+  ctx.save();
+  ctx.font = "bold 11px sans-serif";
+  const whoW = ctx.measureText(who).width;
+  ctx.font = "9px sans-serif";
+  const tag = offline ? "离线" : (isAI ? "AI" : "");
+  const tagW = tag ? ctx.measureText(tag).width + 6 : 0;
+  ctx.font = "bold 11px sans-serif";
+  const chipW = ctx.measureText(chipText).width;
+  const iconR = 6;
+  const padL = active ? 16 : 9;
+  const padR = 9;
+  const gap = 6;
+  const want = padL + whoW + (tagW ? gap + tagW : 0) + gap + iconR * 2 + 4 + chipW + padR;
+  const maxW = align === "center"
+    ? L.areas.top.w * 0.92
+    : Math.max(72, (L.side || 80) - 6);
+  const tw = Math.min(want, maxW);
+  const th = 24;
+  let lx = x;
+  if (align === "center") lx = x - tw / 2;
+  if (align === "right") lx = x - tw;
+
+  fillRound(
+    lx, y - th / 2, tw, th, 12,
+    active ? "rgba(232,184,75,.32)" : "rgba(0,0,0,.48)",
+    active ? "rgba(232,184,75,.55)" : "rgba(255,255,255,.1)",
+    1
+  );
+  if (active) {
+    ctx.fillStyle = "#ffd27a";
+    ctx.beginPath();
+    ctx.arc(lx + 9, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  let cx = lx + padL;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = active ? "#fff3cc" : "#f0e0c0";
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText(who, cx, y);
+  cx += whoW;
+
+  if (tag) {
+    cx += gap;
+    const tbw = tagW;
+    const tbh = 14;
+    fillRound(cx - 3, y - tbh / 2, tbw, tbh, 7, offline ? "rgba(180,80,60,.45)" : "rgba(80,140,200,.35)", "rgba(255,255,255,.12)", 1);
+    ctx.fillStyle = offline ? "#ffb4a0" : "#b8dcff";
+    ctx.font = "9px sans-serif";
+    ctx.fillText(tag, cx, y);
+    cx += tbw;
+  }
+
+  cx += gap;
+  drawChipIcon(cx + iconR, y, iconR);
+  cx += iconR * 2 + 4;
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText(chipText, cx, y);
+  ctx.restore();
+}
+
+function easeOutCubic(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - x, 3);
+}
+
+function discardTileSize() {
+  // 桌面已出牌放大至 1.5 倍
+  const dw = Math.max(18, Math.round(L.dptW * 1.5));
+  const dh = Math.round(dw * (27 / 19));
+  return { dw, dh };
+}
+
+function discardSeatOrigin(seatAbs, dw, dh) {
+  const r = rel(seatAbs);
+  if (r === 0) {
+    const b = L.areas.bottom;
+    return { x: b.x + b.w / 2 - dw / 2, y: b.y + Math.max(8, b.h * 0.35) };
+  }
+  if (r === 1) {
+    const s = L.areas.right;
+    return { x: s.x + 4, y: s.y + s.h * 0.42 - dh / 2 };
+  }
+  if (r === 2) {
+    const t = L.areas.top;
+    return { x: t.x + t.w / 2 - dw / 2, y: t.y + Math.max(18, t.h * 0.45) };
+  }
+  const s = L.areas.left;
+  return { x: s.x + Math.max(2, s.w - dw - 4), y: s.y + s.h * 0.42 - dh / 2 };
+}
+
+function listDiscardTiles(g) {
+  const tiles = [];
+  for (let a = 0; a < 4; a++) {
+    const ds = (g.discards && g.discards[a]) || [];
+    for (let i = 0; i < ds.length; i++) {
+      tiles.push({ t: ds[i], a, i, key: a + "-" + i });
+    }
+  }
+  return tiles;
+}
+
+function latestDiscardInfo(g) {
+  if (!g || g.phase !== "playing") return null;
+  const lp = g.lastPlayer;
+  if (lp == null || lp < 0) return null;
+  const la = (g.discards && g.discards[lp]) || [];
+  if (!la.length) return null;
+  const i = la.length - 1;
+  return { key: lp + "-" + i, tile: la[i], seat: lp, i };
+}
+
+function syncDiscardAnim(g) {
+  const anim = state.discardAnim;
+  if (!g || g.phase === "lobby" || Dice.lock || state.openingHold) {
+    anim.focusKey = null;
+    anim.focusTile = null;
+    anim.focusSeat = -1;
+    anim.spread = [];
+    return;
+  }
+  const latest = latestDiscardInfo(g);
+  const now = Date.now();
+  const { dw, dh } = discardTileSize();
+  const c = L.areas.center;
+  const cx = c.x + c.w / 2 - dw / 2;
+  const cy = c.y + c.h / 2 - dh / 2;
+
+  // 清理已不在牌河中的散开动画
+  const live = {};
+  const all = listDiscardTiles(g);
+  for (let i = 0; i < all.length; i++) live[all[i].key] = true;
+  anim.spread = (anim.spread || []).filter((s) => live[s.key] && now - s.t0 < 520);
+
+  if (!latest) {
+    anim.focusKey = null;
+    anim.focusTile = null;
+    anim.focusSeat = -1;
+    return;
+  }
+
+  if (latest.key !== anim.focusKey) {
+    // 上一张中央牌：飞散到牌河两侧网格
+    if (anim.focusKey && anim.focusTile != null && live[anim.focusKey]) {
+      const from = {
+        x: cx,
+        y: cy
+      };
+      anim.spread.push({
+        key: anim.focusKey,
+        tile: anim.focusTile,
+        seat: anim.focusSeat,
+        t0: now,
+        fromX: from.x,
+        fromY: from.y,
+        // to 在绘制时按当前网格重算，保证布局稳定
+        pending: true
+      });
+    }
+    const origin = discardSeatOrigin(latest.seat, dw, dh);
+    anim.focusKey = latest.key;
+    anim.focusTile = latest.tile;
+    anim.focusSeat = latest.seat;
+    anim.focusBorn = now;
+    anim.focusFromX = origin.x;
+    anim.focusFromY = origin.y;
+  } else {
+    anim.focusTile = latest.tile;
+    anim.focusSeat = latest.seat;
+  }
+}
+
+function discardGridLayout(boxX, boxY, boxW, boxH, dw, dh, count) {
+  const gap = 4;
+  const cols = Math.max(5, Math.floor((boxW - 8) / (dw + gap)));
+  const maxRows = Math.max(1, Math.floor((boxH - 8) / (dh + gap)));
+  const maxShow = cols * maxRows;
+  const startIdx = Math.max(0, count - maxShow);
+  const shown = count - startIdx;
+  const rows = Math.max(1, Math.ceil(shown / cols));
+  const usedH = rows * (dh + gap) - gap;
+  const startY = boxY + Math.max(6, (boxH - usedH) / 2);
+  return { gap, cols, maxShow, startIdx, startY };
+}
+
+function discardSlotPos(layout, boxX, flatIndex, dw, dh) {
+  const idx = flatIndex - layout.startIdx;
+  if (idx < 0) return null;
+  const col = idx % layout.cols;
+  const row = Math.floor(idx / layout.cols);
+  return {
+    x: boxX + 6 + col * (dw + layout.gap),
+    y: layout.startY + row * (dh + layout.gap)
+  };
 }
 
 function drawDiscardPool(g) {
@@ -722,21 +939,16 @@ function drawDiscardPool(g) {
   const boxH = Math.max(60, c.h - pad * 2 - 8);
   fillRound(boxX, boxY, boxW, boxH, 14, "rgba(4,24,14,.62)", "rgba(122,78,36,.9)", 2);
   fillRound(boxX + 3, boxY + 3, boxW - 6, boxH - 6, 12, null, "rgba(232,184,75,.28)", 1);
-  // soft well shadow
   const well = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
   well.addColorStop(0, "rgba(255,255,255,.04)");
   well.addColorStop(0.5, "rgba(0,0,0,0)");
   well.addColorStop(1, "rgba(0,0,0,.18)");
   fillRound(boxX + 3, boxY + 3, boxW - 6, boxH - 6, 12, well);
 
-  const dw = L.dptW;
-  const dh = L.dptH;
-  const gap = 3;
-  const tiles = [];
-  for (let a = 0; a < 4; a++) {
-    const ds = (g.discards && g.discards[a]) || [];
-    for (let i = 0; i < ds.length; i++) tiles.push({ t: ds[i], a });
-  }
+  syncDiscardAnim(g);
+
+  const { dw, dh } = discardTileSize();
+  const tiles = listDiscardTiles(g);
   if (!tiles.length) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -760,29 +972,80 @@ function drawDiscardPool(g) {
     }
     return;
   }
-  const cols = Math.max(6, Math.floor((boxW - 8) / (dw + gap)));
-  const rows = Math.ceil(tiles.length / cols);
-  const usedH = rows * (dh + gap) - gap;
-  const startY = boxY + Math.max(6, (boxH - usedH) / 2);
-  const maxShow = cols * Math.max(1, Math.floor((boxH - 8) / (dh + gap)));
-  const startIdx = Math.max(0, tiles.length - maxShow);
-  for (let i = startIdx; i < tiles.length; i++) {
-    const idx = i - startIdx;
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    const x = boxX + 6 + col * (dw + gap);
-    const y = startY + row * (dh + gap);
-    const latest = i === tiles.length - 1;
-    if (latest) {
-      fillRound(x - 1, y - 1, dw + 2, dh + 2, 3, "rgba(232,184,75,.35)");
+
+  const anim = state.discardAnim;
+  const now = Date.now();
+  const focusKey = anim.focusKey;
+  const spreading = {};
+  for (let i = 0; i < (anim.spread || []).length; i++) {
+    spreading[anim.spread[i].key] = anim.spread[i];
+  }
+
+  const layout = discardGridLayout(boxX, boxY, boxW, boxH, dw, dh, tiles.length);
+  const centerX = boxX + boxW / 2 - dw / 2;
+  const centerY = boxY + boxH / 2 - dh / 2;
+  const FLY_MS = 280;
+  const SPREAD_MS = 340;
+
+  // 1) 已落河牌（不含仍在中央聚焦的最新一张；散开中的走插值）
+  for (let i = layout.startIdx; i < tiles.length; i++) {
+    const item = tiles[i];
+    if (item.key === focusKey) continue;
+    const slot = discardSlotPos(layout, boxX, i, dw, dh);
+    if (!slot) continue;
+    const sp = spreading[item.key];
+    let x = slot.x;
+    let y = slot.y;
+    let scale = 1;
+    if (sp) {
+      const p = easeOutCubic((now - sp.t0) / SPREAD_MS);
+      const fromX = sp.fromX;
+      const fromY = sp.fromY;
+      x = fromX + (slot.x - fromX) * p;
+      y = fromY + (slot.y - fromY) * p;
+      // 从中央略大收到牌河尺寸
+      scale = 1.18 - 0.18 * p;
+      if (p >= 1) {
+        // 完成的散开项下一帧清理
+        sp.done = true;
+      }
     }
-    T.drawFace(ctx, tiles[i].t, x, y, dw, dh, {});
+    const sw = dw * scale;
+    const sh = dh * scale;
+    T.drawFace(ctx, item.t, x + (dw - sw) / 2, y + (dh - sh) / 2, sw, sh, {});
+  }
+  anim.spread = (anim.spread || []).filter((s) => !s.done && now - s.t0 < SPREAD_MS + 40);
+
+  // 2) 最新出牌：从座位飞入桌面正中，停留到下一家再出牌
+  if (focusKey && anim.focusTile != null) {
+    const born = anim.focusBorn || now;
+    const p = easeOutCubic((now - born) / FLY_MS);
+    const fromX = anim.focusFromX != null ? anim.focusFromX : centerX;
+    const fromY = anim.focusFromY != null ? anim.focusFromY : centerY;
+    const x = fromX + (centerX - fromX) * p;
+    const y = fromY + (centerY - fromY) * p;
+    const pulse = p >= 1 ? 1 + 0.04 * Math.sin(now / 220) : 1.05 + 0.15 * p;
+    const sw = dw * 1.15 * pulse;
+    const sh = dh * 1.15 * pulse;
+    fillRound(
+      x + (dw - sw) / 2 - 3,
+      y + (dh - sh) / 2 - 3,
+      sw + 6,
+      sh + 6,
+      6,
+      "rgba(232,184,75,.28)"
+    );
+    T.drawFace(ctx, anim.focusTile, x + (dw - sw) / 2, y + (dh - sh) / 2, sw, sh, {});
   }
 }
 
-/** 副露：限定在 box 内，组内横排、组间自动换行（多行），绝不画出区域 */
-function drawMelds(melds, box) {
+/**
+ * 副露：限定在 box 内；组内横排。
+ * opts.stack=true 时每组独占一行（左右家用，避免挤在一行被挡）。
+ */
+function drawMelds(melds, box, opts) {
   if (!melds || !melds.length || !box) return { rows: 0, h: 0 };
+  const stack = !!(opts && opts.stack);
   const maxW = Math.max(8, box.w);
   const maxH = Math.max(8, box.h);
   const groups = [];
@@ -792,84 +1055,93 @@ function drawMelds(melds, box) {
   }
   if (!groups.length) return { rows: 0, h: 0 };
 
-  let mw = Math.min(L.meldW, Math.max(11, Math.floor(maxW / 4.2)));
+  let mw = Math.min(L.meldW, Math.max(11, Math.floor(maxW / (stack ? 3.6 : 4.2))));
   let mh = Math.round(mw * (27 / 19));
   const groupGap = 5;
-  const rowGap = 3;
+  const rowGap = stack ? 4 : 3;
   const tileOverlap = 0.82;
 
   function groupWidth(n, tw) {
-    return tw * tileOverlap * (n - 1) + tw;
+    return tw * tileOverlap * Math.max(0, n - 1) + tw;
   }
 
-  // 估算：若按默认尺寸放不下，整体缩小以尽量多行装入
-  for (let guard = 0; guard < 6; guard++) {
-    let rows = 1;
+  function measure(tw, th) {
+    let rows = 0;
     let rowW = 0;
     let ok = true;
     for (let g = 0; g < groups.length; g++) {
-      const gw = groupWidth(groups[g].length, mw);
-      if (gw > maxW) {
-        ok = false;
-        break;
-      }
-      const need = (rowW > 0 ? groupGap : 0) + gw;
-      if (rowW > 0 && rowW + need > maxW) {
+      const gw = groupWidth(groups[g].length, tw);
+      if (gw > maxW + 0.5) ok = false;
+      if (stack || rowW <= 0 || rowW + groupGap + gw > maxW) {
         rows += 1;
         rowW = gw;
       } else {
-        rowW += need;
+        rowW += groupGap + gw;
       }
     }
-    const totalH = rows * mh + (rows - 1) * rowGap;
-    if (ok && totalH <= maxH) break;
-    mw = Math.max(9, Math.floor(mw * 0.88));
+    const totalH = rows * th + Math.max(0, rows - 1) * rowGap;
+    return { rows, totalH, ok: ok && totalH <= maxH + 0.5 };
+  }
+
+  for (let guard = 0; guard < 8; guard++) {
+    const m = measure(mw, mh);
+    if (m.ok) break;
+    mw = Math.max(8, Math.floor(mw * 0.88));
     mh = Math.round(mw * (27 / 19));
   }
 
   let x = box.x;
   let y = box.y;
   let rowW = 0;
-  let rows = 1;
+  let rows = 0;
+  let usedH = 0;
   for (let g = 0; g < groups.length; g++) {
     const tiles = groups[g];
     let gw = groupWidth(tiles.length, mw);
-    // 单组仍宽于盒子时再压一次
     let drawW = mw;
     let drawH = mh;
     let step = mw * tileOverlap;
     if (gw > maxW) {
       const sc = maxW / gw;
-      drawW = mw * sc;
-      drawH = mh * sc;
+      drawW = Math.max(7, mw * sc);
+      drawH = Math.max(10, mh * sc);
       step = drawW * tileOverlap;
       gw = maxW;
     }
-    if (rowW > 0 && rowW + groupGap + gw > maxW) {
-      x = box.x;
-      y += mh + rowGap;
+    const needNewRow = stack || rowW <= 0 || rowW + groupGap + gw > maxW;
+    if (needNewRow) {
+      if (rows > 0) {
+        x = box.x;
+        y += mh + rowGap;
+      }
       rowW = 0;
       rows += 1;
-      if (y + drawH > box.y + maxH + 0.5) break;
     }
     if (y + drawH > box.y + maxH + 0.5) break;
 
+    const rowStartX = stack ? box.x + Math.max(0, (maxW - gw) / 2) : x;
     for (let j = 0; j < tiles.length; j++) {
-      const tx = x + j * step;
+      const tx = rowStartX + j * step;
       if (tx + drawW > box.x + maxW + 0.5) break;
       T.drawFace(ctx, tiles[j], tx, y, drawW, drawH, {});
     }
-    x += gw + groupGap;
-    rowW += (rowW > 0 ? groupGap : 0) + gw;
+    if (stack) {
+      rowW = gw;
+      usedH = y + drawH - box.y;
+    } else {
+      x = rowStartX + gw + groupGap;
+      rowW += (rowW > 0 ? groupGap : 0) + gw;
+      usedH = y + drawH - box.y;
+    }
   }
-  const usedH = Math.min(maxH, rows * mh + (rows - 1) * rowGap);
-  return { rows, h: usedH };
+  return { rows, h: Math.min(maxH, Math.max(usedH, rows > 0 ? mh : 0)) };
 }
 
 function drawSeatHandTiles(g, abs, relSeat, area, horizontal) {
+  if (!area || area.h < 8 || area.w < 8) return;
   const showdown = getShowdownHand(g, abs);
-  const aw = showdown ? Math.max(L.aiW + 4, 16) : L.aiW;
-  const ah = showdown ? Math.round(aw * (27 / 19)) : L.aiH;
+  let aw = showdown ? Math.max(L.aiW + 4, 16) : L.aiW;
+  let ah = showdown ? Math.round(aw * (27 / 19)) : L.aiH;
   if (showdown) {
     let hs = showdown.slice();
     let winTile = null;
@@ -881,27 +1153,45 @@ function drawSeatHandTiles(g, abs, relSeat, area, horizontal) {
       }
     }
     if (horizontal) {
-      const total = hs.length * (aw + 2) + (winTile ? aw + 10 : 0);
-      let x = area.x + (area.w - total) / 2;
-      const y = area.y + Math.max(0, Math.min(4, area.h - ah));
-      if (y + ah <= area.y + area.h + 0.5) {
-        for (let i = 0; i < hs.length; i++) {
-          T.drawFace(ctx, hs[i], x, y, aw, ah, {});
-          x += aw + 2;
-        }
-        if (winTile) {
-          x += 6;
-          ctx.fillStyle = "#e8b84b";
-          ctx.font = "10px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText("胡", x + aw / 2, y - 6);
-          T.drawFace(ctx, winTile, x, y, aw, ah, { lz: true });
-        }
+      // 高度不够时整体缩小，保证整排落在区域内（不被中央桌面盖住）
+      if (ah > area.h) {
+        ah = Math.max(10, area.h);
+        aw = Math.max(8, Math.round(ah * (19 / 27)));
+      }
+      const gap = 2;
+      let total = hs.length * (aw + gap) + (winTile ? aw + 10 : 0) - (hs.length ? gap : 0);
+      if (total > area.w && hs.length) {
+        const sc = area.w / total;
+        aw = Math.max(8, aw * sc);
+        ah = Math.max(10, ah * sc);
+        total = hs.length * (aw + gap) + (winTile ? aw + 10 : 0) - gap;
+      }
+      let x = area.x + Math.max(0, (area.w - total) / 2);
+      const y = area.y + Math.max(0, Math.min(2, area.h - ah));
+      for (let i = 0; i < hs.length; i++) {
+        T.drawFace(ctx, hs[i], x, y, aw, ah, {});
+        x += aw + gap;
+      }
+      if (winTile) {
+        x += 6;
+        ctx.fillStyle = "#e8b84b";
+        ctx.font = "10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("胡", x + aw / 2, Math.max(area.y + 8, y - 4));
+        T.drawFace(ctx, winTile, x, y, aw, ah, { lz: true });
       }
     } else {
-      let y = area.y + Math.min(36, Math.max(8, area.h * 0.08));
-      const x = area.x + (area.w - ah) / 2;
+      const step0 = aw + 2;
+      const avail = Math.max(1, area.h - 4);
+      const need = hs.length * step0 + (winTile ? step0 + 6 : 0);
+      if (need > avail && hs.length) {
+        const sc = avail / need;
+        aw = Math.max(8, aw * sc);
+        ah = Math.max(10, Math.round(aw * (27 / 19)));
+      }
       const step = aw + 2;
+      let y = area.y + 2;
+      const x = area.x + (area.w - ah) / 2;
       const maxY = area.y + area.h - aw;
       for (let i = 0; i < hs.length; i++) {
         if (y > maxY) break;
@@ -909,7 +1199,7 @@ function drawSeatHandTiles(g, abs, relSeat, area, horizontal) {
         y += step;
       }
       if (winTile && y <= maxY) {
-        y += 6;
+        y += 4;
         if (y <= maxY) T.drawFace(ctx, winTile, x, y, ah, aw, { lz: true });
       }
     }
@@ -917,79 +1207,129 @@ function drawSeatHandTiles(g, abs, relSeat, area, horizontal) {
   }
   const cnt = handCountOf(g, abs);
   if (horizontal) {
-    const total = Math.min(cnt, 14) * (aw + 2);
-    let x = area.x + (area.w - total) / 2;
-    const y = area.y + Math.max(0, Math.min(4, area.h - ah));
-    if (y + ah <= area.y + area.h + 0.5) {
-      for (let i = 0; i < Math.min(cnt, 14); i++) {
-        T.drawBack(ctx, x, y, aw, ah, 0);
-        x += aw + 2;
-      }
+    if (ah > area.h) {
+      ah = Math.max(10, area.h);
+      aw = Math.max(8, Math.round(ah * (19 / 27)));
+    }
+    const n = Math.min(cnt, 14);
+    const gap = 2;
+    let total = n * (aw + gap) - (n ? gap : 0);
+    if (total > area.w && n) {
+      const sc = area.w / total;
+      aw = Math.max(8, aw * sc);
+      ah = Math.max(10, ah * sc);
+      total = n * (aw + gap) - gap;
+    }
+    let x = area.x + Math.max(0, (area.w - total) / 2);
+    const y = area.y + Math.max(0, Math.min(2, area.h - ah));
+    for (let i = 0; i < n; i++) {
+      T.drawBack(ctx, x, y, aw, ah, 0);
+      x += aw + gap;
     }
   } else {
-    let y = area.y + 40;
+    const n = Math.min(cnt, 14);
+    let step = aw + 2;
+    const topPad = 4;
+    const avail = Math.max(1, area.h - topPad);
+    if (n * step > avail && n) {
+      step = Math.max(aw * 0.7, avail / n);
+      aw = Math.max(8, step - 2);
+      ah = Math.max(10, Math.round(aw * (27 / 19)));
+    }
+    let y = area.y + topPad;
     const x = area.x + (area.w - ah) / 2;
-    const step = aw + 2;
     const maxY = area.y + area.h - aw;
-    const maxCnt = Math.max(0, Math.min(cnt, 14, Math.floor((maxY - y) / step) + 1));
-    for (let i = 0; i < maxCnt; i++) {
+    for (let i = 0; i < n; i++) {
+      if (y > maxY) break;
       T.drawBack(ctx, x, y, ah, aw, 0);
       y += step;
     }
   }
 }
 
+function countMeldGroups(melds) {
+  if (!melds || !melds.length) return 0;
+  let n = 0;
+  for (let i = 0; i < melds.length; i++) {
+    const show = visibleMeldTiles(melds[i]);
+    if (show && show.length) n += 1;
+  }
+  return n;
+}
+
 function drawAiHands(g) {
   const top = L.areas.top;
   const right = L.areas.right;
   const left = L.areas.left;
+  const center = L.areas.center;
+  const bottom = L.areas.bottom;
   const absT = mapAbs(2);
   const absR = mapAbs(1);
   const absL = mapAbs(3);
 
-  // 对家：标签下多行副露，手牌落在副露下方，互不越界
-  const topMeld = drawMelds((g.melds && g.melds[absT]) || [], {
+  // 对家：标签 → 副露（可换行）→ 手牌；全部限制在 top 区内，避免伸进中央牌河
+  const topLabelH = 22;
+  const topMelds = (g.melds && g.melds[absT]) || [];
+  const topMeldBudget = Math.max(
+    L.meldH,
+    Math.min(L.meldH * 3 + 12, Math.floor(top.h * 0.48))
+  );
+  const topMeld = drawMelds(topMelds, {
     x: top.x + 8,
-    y: top.y + 28,
+    y: top.y + topLabelH,
     w: top.w - 16,
-    h: Math.max(L.meldH, Math.min(L.meldH * 3 + 10, top.h - 40))
+    h: topMeldBudget
   });
-  const topHandY = top.y + 28 + (topMeld.h || 0) + (topMeld.h ? 4 : 0);
+  const topHandY = top.y + topLabelH + (topMeld.h || 0) + (topMeld.h ? 3 : 0);
   drawSeatHandTiles(g, absT, 2, {
-    x: top.x,
+    x: top.x + 4,
     y: topHandY,
-    w: top.w,
-    h: Math.max(20, top.y + top.h - topHandY)
+    w: top.w - 8,
+    h: Math.max(12, top.y + top.h - topHandY - 2)
   }, true);
-  drawPlayerLabel(playerCaption(g, 2), top.x + top.w / 2, top.y + 14, g.phase === "playing" && rel(g.current) === 2, "center");
+  drawSeatBadge(g, 2, top.x + top.w / 2, top.y + 12, "center");
 
-  // 右家：侧栏下半多行副露；手牌区高度让出副露，互不越界
-  const sideMeldH = Math.max(L.meldH * 2 + 8, Math.min(right.h * 0.42, right.h - 50));
-  const rightHandArea = { x: right.x, y: right.y, w: right.w, h: Math.max(48, right.h - sideMeldH - 10) };
-  drawSeatHandTiles(g, absR, 1, rightHandArea, false);
-  drawMelds((g.melds && g.melds[absR]) || [], {
-    x: right.x + 4,
-    y: right.y + right.h - sideMeldH - 6,
-    w: right.w - 8,
-    h: sideMeldH
-  });
-  drawPlayerLabel(playerCaption(g, 1), right.x + right.w - 6, right.y + 22, g.phase === "playing" && rel(g.current) === 1, "right");
+  // 左右家副露：落在中央带侧栏内，每组一行；手牌区让出副露高度
+  function drawSideSeat(abs, area, align) {
+    const melds = (g.melds && g.melds[abs]) || [];
+    const groups = countMeldGroups(melds);
+    const rowH = L.meldH + 4;
+    const sideMeldH = groups
+      ? Math.min(
+        Math.max(rowH * groups + 6, L.meldH + 8),
+        Math.max(L.meldH + 8, Math.floor(center.h * 0.7))
+      )
+      : 0;
+    // 副露贴中央带底边之上，避免与自家底栏重叠被挡
+    const meldBottom = Math.min(area.y + area.h - 8, bottom.y - 6);
+    const meldTop = Math.max(center.y + 8, meldBottom - sideMeldH);
+    const handBottom = groups ? meldTop - 4 : Math.min(area.y + area.h - 8, bottom.y - 4);
+    const handTop = area.y + 28;
+    drawSeatHandTiles(g, abs, align === "right" ? 1 : 3, {
+      x: area.x,
+      y: handTop,
+      w: area.w,
+      h: Math.max(20, handBottom - handTop)
+    }, false);
+    if (groups) {
+      drawMelds(melds, {
+        x: area.x + 3,
+        y: meldTop,
+        w: area.w - 6,
+        h: Math.max(8, meldBottom - meldTop)
+      }, { stack: true });
+    }
+    const lx = align === "right" ? area.x + area.w - 4 : area.x + 4;
+    drawSeatBadge(g, align === "right" ? 1 : 3, lx, area.y + 16, align);
+  }
 
-  // 左家
-  const leftHandArea = { x: left.x, y: left.y, w: left.w, h: Math.max(48, left.h - sideMeldH - 10) };
-  drawSeatHandTiles(g, absL, 3, leftHandArea, false);
-  drawMelds((g.melds && g.melds[absL]) || [], {
-    x: left.x + 4,
-    y: left.y + left.h - sideMeldH - 6,
-    w: left.w - 8,
-    h: sideMeldH
-  });
-  drawPlayerLabel(playerCaption(g, 3), left.x + 6, left.y + 22, g.phase === "playing" && rel(g.current) === 3, "left");
+  drawSideSeat(absR, right, "right");
+  drawSideSeat(absL, left, "left");
 }
 
 function drawSelfHand(g, btns) {
   const bottom = L.areas.bottom;
-  drawPlayerLabel(playerCaption(g, 0), bottom.x + bottom.w / 2, bottom.y + 14, g.phase === "playing" && rel(g.current) === 0, "center");
+  drawSeatBadge(g, 0, bottom.x + bottom.w / 2, bottom.y + 14, "center");
 
   let hand = Array.isArray(g.hand) ? g.hand.slice() : [];
   let winTile = null;
@@ -1381,8 +1721,9 @@ function drawTable() {
     return;
   }
   if (!Dice.lock) {
-    drawAiHands(g);
+    // 先牌河后座位，避免对家/侧家牌面被中央桌面盖住
     drawDiscardPool(g);
+    drawAiHands(g);
     drawSelfHand(g, btns);
   }
   // 掷骰仪式中不在桌面再画提示文案；底栏在非 lock 时统一绘制
@@ -1397,17 +1738,21 @@ function drawTable() {
 
 function drawToast() {
   if (!state.toast || Date.now() >= state.toastUntil) return;
-  ctx.font = "14px sans-serif";
-  const textW = ctx.measureText(state.toast).width;
-  const tw = Math.min(W - 40, Math.max(160, textW + 36));
+  // 提示弹框落在顶部栏内，避免挡到牌面
+  const barH = (L && L.topbarH) || 44;
+  const th = Math.min(30, barH - 8);
+  ctx.font = "bold 13px sans-serif";
+  const text = String(state.toast);
+  const textW = ctx.measureText(text).width;
+  const tw = Math.min(W * 0.56, Math.max(120, textW + 28));
   const tx = (W - tw) / 2;
-  const ty = Math.max(L.topbarH + 6, 10);
-  fillRound(tx + 1, ty + 2, tw, 34, 17, "rgba(0,0,0,.28)");
-  fillRound(tx, ty, tw, 34, 17, "rgba(12,24,16,.88)", "rgba(232,184,75,.35)", 1);
+  const ty = Math.max(4, (barH - th) / 2);
+  fillRound(tx, ty + 1, tw, th, th / 2, "rgba(0,0,0,.35)");
+  fillRound(tx, ty, tw, th, th / 2, "rgba(18,28,20,.94)", "rgba(232,184,75,.45)", 1);
   ctx.fillStyle = "#fff6e0";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(state.toast, W / 2, ty + 17);
+  ctx.fillText(text, W / 2, ty + th / 2);
 }
 
 function render() {
