@@ -8,6 +8,9 @@ const CLAIM_TIMEOUT_MS = 8000;
 const AI_ACTION_DELAY_MS = 2000;
 const AI_DELAY_MIN_MS = 150;
 const AI_DELAY_MAX_MS = 3000;
+/** 与客户端掷骰仪式时长对齐（含余量）：首局定庄+开牌，续局仅开牌；期间禁止出牌 */
+const DICE_CEREMONY_DEALER_MS = 10000;
+const DICE_CEREMONY_OPEN_MS = 4000;
 
 /** 开局每人筹码；仅胡牌结算筹码；普通胡三家各付 5，带杠胡三家各付 10；局中杠不输赢。 */
 const INITIAL_CHIPS = 100;
@@ -654,6 +657,16 @@ class MahjongRoom {
     this.dice = null;
     /** 本局四门掷骰定庄结果。 */
     this.dealerSelect = null;
+    /** 客户端掷骰仪式结束前禁止出牌（时间戳 ms）。 */
+    this.diceRevealUntil = 0;
+  }
+
+  isDiceRevealing() {
+    return Date.now() < (this.diceRevealUntil || 0);
+  }
+
+  diceRevealRemainMs() {
+    return Math.max(0, (this.diceRevealUntil || 0) - Date.now());
   }
 
   /** 保证四人筹码为有限整数，避免 NaN 导致结算被跳过或 JSON 变成 null。 */
@@ -1054,6 +1067,8 @@ class MahjongRoom {
     this.dealOpeningHands();
     this.normalizeChipBalances();
     this.roundChipBaseline = this.chips.slice();
+    // 服务端已发牌，但出牌须等客户端掷骰仪式结束（对齐网页 dice-lock）
+    this.diceRevealUntil = Date.now() + diceCeremonyDelayMs(this);
     this.addEvent("牌局开始");
   }
 
@@ -1276,6 +1291,7 @@ class MahjongRoom {
   handleDiscard(seat, payload) {
     this.normalizeMeldState();
     if (this.phase !== "playing") return { ok: false, err: "牌局未在进行" };
+    if (this.isDiceRevealing()) return { ok: false, err: "掷骰开牌中，请稍候" };
     if (this.pendingClaims) return { ok: false, err: "请先处理抢牌操作" };
     if (this.current !== seat) return { ok: false, err: "还没轮到你出牌" };
     const idx = Number(payload.index);
@@ -1365,6 +1381,8 @@ class MahjongRoom {
   getAvailableActions(seat) {
     this.normalizeMeldState();
     if (this.phase !== "playing") return [];
+    // 掷骰仪式期间不下发操作，客户端与网页 dice-lock 一致
+    if (this.isDiceRevealing()) return [];
     if (this.pendingClaims) {
       const opts = this.pendingClaims.optionsBySeat[seat] || [];
       if (!opts.length) return [];
@@ -1464,6 +1482,7 @@ class MahjongRoom {
       availableActions: this.getAvailableActions(seat),
       events: this.events.slice(-6),
       aiConfig: { aiFillEnabled: this.aiFillEnabled, aiDelayMs: this.aiDelayMs },
+      diceRevealUntil: this.diceRevealUntil || 0,
     };
   }
 }
@@ -1504,6 +1523,35 @@ function clearAiSchedule(roomId) {
   aiSchedulers.delete(roomId);
 }
 
+function diceCeremonyDelayMs(room) {
+  const ds = room && room.dice && room.dice.dealerSelect;
+  const hasSelect = !!(ds && Array.isArray(ds.rolls) && ds.rolls.length);
+  return hasSelect ? DICE_CEREMONY_DEALER_MS : DICE_CEREMONY_OPEN_MS;
+}
+
+const diceUnlockTimers = new Map();
+
+function clearDiceUnlock(roomId) {
+  if (!diceUnlockTimers.has(roomId)) return;
+  clearTimeout(diceUnlockTimers.get(roomId));
+  diceUnlockTimers.delete(roomId);
+}
+
+/** 掷骰仪式结束后补发状态（开放 availableActions）并启动 AI */
+function scheduleDiceRevealUnlock(room) {
+  if (!room) return;
+  clearDiceUnlock(room.roomId);
+  const wait = typeof room.diceRevealRemainMs === "function" ? room.diceRevealRemainMs() : 0;
+  const tid = setTimeout(() => {
+    diceUnlockTimers.delete(room.roomId);
+    if (!room || room.phase !== "playing") return;
+    room.diceRevealUntil = 0;
+    broadcastState(room);
+    scheduleAiStep(room, room.getAiDelayMs());
+  }, Math.max(0, wait) + 40);
+  diceUnlockTimers.set(room.roomId, tid);
+}
+
 function scheduleAiStep(room, delayMs) {
   if (!room) return;
   if (room.phase !== "playing") {
@@ -1511,15 +1559,21 @@ function scheduleAiStep(room, delayMs) {
     return;
   }
   clearAiSchedule(room.roomId);
+  const revealWait = typeof room.diceRevealRemainMs === "function" ? room.diceRevealRemainMs() : 0;
+  const delay = Math.max(0, Number(delayMs) || 0) + (revealWait > 0 ? revealWait : 0);
   const tid = setTimeout(() => {
     aiSchedulers.delete(room.roomId);
     runAiStep(room);
-  }, delayMs);
+  }, delay);
   aiSchedulers.set(room.roomId, tid);
 }
 
 function runAiStep(room) {
   if (!room || room.phase !== "playing") return;
+  if (typeof room.isDiceRevealing === "function" && room.isDiceRevealing()) {
+    scheduleAiStep(room, room.diceRevealRemainMs() + 80);
+    return;
+  }
   room.normalizeMeldState();
 
   if (room.pendingClaims) {
@@ -1594,9 +1648,12 @@ const server = http.createServer((req, res) => {
     else if (fp.endsWith(".webp")) res.setHeader("Content-Type", "image/webp");
     else if (fp.endsWith(".svg")) res.setHeader("Content-Type", "image/svg+xml");
     else if (fp.endsWith(".css")) res.setHeader("Content-Type", "text/css; charset=utf-8");
+    else if (fp.endsWith(".txt")) res.setHeader("Content-Type", "text/plain; charset=utf-8");
     if (/\.(?:png|webp|svg|jpg|jpeg|gif|woff2?)$/i.test(fp)) {
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     } else if (fp.endsWith(".html")) {
+      res.setHeader("Cache-Control", "no-cache");
+    } else if (/MP_verify_/i.test(fp) || fp.endsWith(".txt")) {
       res.setHeader("Cache-Control", "no-cache");
     }
     res.end(data);
@@ -1697,6 +1754,7 @@ wss.on("connection", (ws) => {
     }
 
     let result = { ok: true };
+    let nextAiDelay = null;
     if (type === "actionDiscard") result = room.handleDiscard(seat, payload);
     else if (type === "actionHu") result = room.handleHu(seat);
     else if (type === "actionPeng") result = room.handlePeng(seat);
@@ -1705,9 +1763,9 @@ wss.on("connection", (ws) => {
     else if (type === "startGame") {
       room.applyConfig(payload);
       if (room.canStartGame()) {
-        if (room.phase === "ended") room.round += 1;
+        // 局数递增由 startGame 内部处理，避免重复 +1
         room.startGame();
-        scheduleAiStep(room, room.getAiDelayMs());
+        nextAiDelay = "dice-unlock";
       }
       else result = { ok: false, err: room.aiFillEnabled ? "当前状态不允许开局" : "关闭AI补位时需4名真人玩家" };
     } else {
@@ -1716,7 +1774,10 @@ wss.on("connection", (ws) => {
 
     if (!result.ok) wsError(client, result.err || "操作失败");
     broadcastState(room);
-    if (result.ok) scheduleAiStep(room, room.getAiDelayMs());
+    if (result.ok) {
+      if (nextAiDelay === "dice-unlock") scheduleDiceRevealUnlock(room);
+      else scheduleAiStep(room, room.getAiDelayMs());
+    }
   });
 
   ws.on("close", () => {

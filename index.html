@@ -1005,6 +1005,7 @@ function persistSession(){
   try{
     if(N.roomId==null||N.seat==null||!N.reconnectToken){sessionStorage.removeItem(SESS_KEY);return}
     sessionStorage.setItem(SESS_KEY,JSON.stringify({roomId:N.roomId,seat:N.seat,token:N.reconnectToken,name:N.name||"玩家"}));
+    notifyMiniProgramShare();
   }catch(_e){}
 }
 function restoreSession(){
@@ -1018,6 +1019,50 @@ function restoreSession(){
   }catch(_e){}
 }
 function clearSession(){N.reconnectToken=null;try{sessionStorage.removeItem(SESS_KEY)}catch(_e){}}
+function readBootQuery(){
+  var q={},s="";
+  try{s=String(location.search||"").replace(/^\?/,"")}catch(_e){return q}
+  if(!s)return q;
+  var parts=s.split("&");
+  for(var i=0;i<parts.length;i++){
+    var p=parts[i];if(!p)continue;
+    var eq=p.indexOf("="),k,v;
+    if(eq<0){k=decodeURIComponent(p);v=""}
+    else{k=decodeURIComponent(p.slice(0,eq));v=decodeURIComponent(p.slice(eq+1))}
+    q[k]=v;
+  }
+  return q;
+}
+function applyBootQuery(){
+  var q=readBootQuery();
+  if(q.nick){
+    N.name=String(q.nick).slice(0,12);
+    var nick=el("nick");if(nick)nick.value=N.name;
+  }
+  if(q.room){
+    N._bootRoom=String(q.room).toUpperCase().trim();
+    var ri=el("room-inp");if(ri)ri.value=N._bootRoom;
+  }else N._bootRoom="";
+  N._bootAutoJoin=q.autojoin==="1"||q.autojoin==="true";
+  N._fromMini=q.from==="miniprogram";
+  if(q.wshost)N._wsHost=String(q.wshost).replace(/^https?:\/\//,"").replace(/\/$/,"");
+}
+function notifyMiniProgramShare(){
+  if(!N.roomId)return;
+  try{
+    if(window.wx&&wx.miniProgram&&typeof wx.miniProgram.postMessage==="function"){
+      wx.miniProgram.postMessage({data:{roomId:N.roomId,name:N.name||"玩家"}});
+    }
+  }catch(_e){}
+}
+function maybeAutoJoinFromQuery(){
+  if(!N._bootAutoJoin||!N._bootRoom)return;
+  if(N.reconnectToken&&N.roomId)return;
+  var nick=el("nick");
+  N.name=(nick&&nick.value)||N.name||"玩家";
+  var ri=el("room-inp");if(ri)ri.value=N._bootRoom;
+  send("joinRoom",{name:N.name,roomId:N._bootRoom});
+}
 var INITIAL_CHIPS=100;
 function el(id){return document.getElementById(id)}
 function seatIdx(){var s=N.seat;if(s==null)return null;var n=typeof s==="number"?s:parseInt(s,10);return Number.isFinite(n)?n:null}
@@ -1051,11 +1096,17 @@ function finishDiceCeremony(){
   var ov=el("dice-overlay");
   clearTimeout(N._diceHide);clearInterval(N._diceTimer);clearInterval(N._diceFaceTimer);
   N._diceHide=setTimeout(function(){
-    if(ov)ov.classList.remove("on");
-    setDiceLock(false);
-    N._pendingDice=null;
-    N._handKey=null;N._handTilesKey=null;N._needHandFit=true;
-    render();
+    function unlock(){
+      if(ov)ov.classList.remove("on");
+      setDiceLock(false);
+      N._pendingDice=null;
+      N._handKey=null;N._handTilesKey=null;N._needHandFit=true;
+      render();
+    }
+    // 与服务端 diceRevealUntil 对齐：仪式播完仍须等开牌锁结束再揭手牌
+    var until=N.state&&N.state.diceRevealUntil?Number(N.state.diceRevealUntil):0;
+    var left=until?Math.max(0,until-Date.now()):0;
+    if(left>40)setTimeout(unlock,left);else unlock();
   },900);
 }
 function rollDiePair(dieA,dieB,finalA,finalB,ms){
@@ -1217,7 +1268,9 @@ function connect(force){
     try{N.ws.onopen=null;N.ws.onclose=null;N.ws.onerror=null;N.ws.onmessage=null;if(N.ws.readyState<=1)N.ws.close()}catch(_e){}
     N.ws=null;
   }
-  var u=(location.protocol==="https:"?"wss://":"ws://")+location.host;
+  var host=N._wsHost||location.host;
+  var proto=(location.protocol==="https:"||!!N._wsHost)?"wss://":"ws://";
+  var u=proto+host;
   var ws=new WebSocket(u);
   N.ws=ws;
   N.connected=false;
@@ -1253,6 +1306,7 @@ function connect(force){
       N.seat=m.payload.seat;
       if(m.payload.reconnectToken)N.reconnectToken=m.payload.reconnectToken;
       persistSession();
+      notifyMiniProgramShare();
       var ri=el("room-inp");if(ri)ri.value=N.roomId;
       if(m.payload.reconnected)toast("已重新连上房间 "+N.roomId);
       else toast("已加入房间 "+N.roomId);
@@ -1550,8 +1604,10 @@ window.addEventListener("online",function(){N.reconnectAttempt=0;connect(true)})
 window.addEventListener("pageshow",function(ev){if(ev.persisted||!N.connected){N.reconnectAttempt=0;connect(true)}});
 var v=el("voice-on");if(v){N.voiceEnabled=!!v.checked;v.addEventListener("change",function(){N.voiceEnabled=!!v.checked})}
 setTimeout(function(){tryAutoLandscape();N._needHandFit=true;scheduleFitTiles(true)},120);
+applyBootQuery();
 restoreSession();
 connect();
+setTimeout(maybeAutoJoinFromQuery,400);
 </script>
 </body>
 </html>
