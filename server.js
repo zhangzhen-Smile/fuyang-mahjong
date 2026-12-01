@@ -122,8 +122,9 @@ function tm(cnt, need) {
 
 /**
  * 雀头 + needMelds 组面子（顺/刻/杠）。
- * 默认分拆不以翻牌代替其它牌面；但若满足「杠语境」（见 paohuGangGate），可用 kongFlipMorphWinInner：
+ * 默认分拆不以翻牌代替其它牌面；但若满足「真杠语境」（见 morphGangGate），可用 kongFlipMorphWinInner：
  * 任选手中一张非翻牌牌面的牌「视作」翻牌牌面参与分拆（阜阳规则：有杠时翻牌可当缺口用）。
+ * 注意：仅「碰后手里还有一张」不够，必须已是明杠/碰形暗杠，或手中已有四张未开。
  */
 function iWNeedCounts(cnt, needMelds) {
   if (needMelds < 0) return false;
@@ -283,12 +284,21 @@ function handTilesForStandardHu(tiles, melds) {
   return work;
 }
 
-/** 自摸「杠语境」：桌上有明杠/碰形暗杠，或手中已有四张未开同牌（与杠开花前置相近，但不包含「副露可延续」的弱条件）。 */
+/**
+ * 翻牌变形 / 自摸翻牌相关的「真杠语境」：
+ * 桌上有明杠/碰形暗杠，或手中已有四张未开同牌。
+ * 不含「碰后手里还有一张」弱条件——否则 789 里那张同点会被误当成可杠，从而错误放行翻牌顶替。
+ */
 function hasGangContextForZimoFlipRule(tiles, melds) {
   if (hasKong(melds)) return true;
   const cnt = {};
   for (let i = 0; i < tiles.length; i++) cnt[tiles[i]] = (cnt[tiles[i]] || 0) + 1;
   return Object.keys(cnt).some((k) => cnt[k] >= 4);
+}
+
+/** 翻牌「视作」缺口仅在真杠语境下启用。 */
+function morphGangGate(handTiles, melds) {
+  return hasGangContextForZimoFlipRule(handTiles, melds);
 }
 
 /**
@@ -324,7 +334,7 @@ function canWin(tiles, melds, lzType) {
   const work = handTilesForStandardHu(tiles, melds);
   if (!work) return false;
   if (iWNeed(work, lzType, hasKong(melds), needMelds)) return true;
-  return kongFlipMorphWinInner(tiles, melds.length, lzType, paohuGangGate(tiles, melds));
+  return kongFlipMorphWinInner(tiles, melds.length, lzType, morphGangGate(tiles, melds));
 }
 
 /** 从手牌恰好摘掉 n 张指定牌面；不足则返回 null。 */
@@ -426,7 +436,7 @@ function evalHu(tiles, melds, lzType) {
     lzType &&
     needMeldsStd >= 0 &&
     !plainWin &&
-    kongFlipMorphWinInner(tiles, melds.length, lzType, paohuGangGate(tiles, melds));
+    kongFlipMorphWinInner(tiles, melds.length, lzType, morphGangGate(tiles, melds));
   if (plainWin || morphWin) {
     if (
       plainWin &&
@@ -478,13 +488,13 @@ function resolveSelfMoWinTile(seat, handTiles, pendingWinDrawTile, lastDrawnSeat
   const ms = melds || [];
   if (
     lzType &&
-    paohuGangGate(handTiles, ms) &&
+    morphGangGate(handTiles, ms) &&
     physicalTileTotalForHu(handTiles, ms) === 14
   ) {
-    const nm = 4 - ms.length;
+    const needM = 4 - ms.length;
     const work = handTilesForStandardHu(handTiles, ms);
-    const plain = !!(work && nm >= 0 && iWNeed(work, lzType, hasKong(ms), nm));
-    if (!plain && nm >= 0 && kongFlipMorphWinInner(handTiles, ms.length, lzType, true)) return lzType;
+    const plain = !!(work && needM >= 0 && iWNeed(work, lzType, hasKong(ms), needM));
+    if (!plain && needM >= 0 && kongFlipMorphWinInner(handTiles, ms.length, lzType, true)) return lzType;
   }
   return null;
 }
@@ -508,7 +518,8 @@ function canHuFromDiscard(handTiles, melds, discardTile, lzType) {
   let lzCount = 0;
   for (let i = 0; i < remaining.length; i++) if (remaining[i] === lzType) lzCount++;
   const needMelds = 4 - (melds.length + 1);
-  const slotMorph = kongFlipMorphWinInner(remaining, melds.length + 1, lzType, gangOk);
+  const morphOk = morphGangGate(handTiles, melds);
+  const slotMorph = kongFlipMorphWinInner(remaining, melds.length + 1, lzType, morphOk);
   const slotPlain = iWNeedTiles(remaining, needMelds);
   if (discardTile !== lzType && lzCount <= 0 && !slotMorph) return false;
   // 手中余牌若仅靠非翻牌牌面即可 tm 胡，且炮张亦非翻牌牌面，则不许点炮胡。
@@ -559,7 +570,7 @@ function canHuFromDiscardKong(handTiles, melds, discardTile, lzType, discarderSe
   if (!paohuGangGate(remaining, meldsWithGang)) return false;
   let lzCount = 0;
   for (let i = 0; i < remaining.length; i++) if (remaining[i] === lzType) lzCount++;
-  const gangRemainOk = paohuGangGate(remaining, meldsWithGang);
+  const gangRemainOk = morphGangGate(remaining, meldsWithGang);
   const morphPreview = kongFlipMorphWinInner(remaining, meldsWithGang.length, lzType, gangRemainOk);
   if (discardTile !== lzType && lzCount <= 0 && !morphPreview) return false;
   const needMelds = 4 - meldsWithGang.length;
