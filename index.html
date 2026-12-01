@@ -126,7 +126,7 @@ body{
 #conn-mini{font-size:10px;color:#c8b898;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ai-s{display:flex;flex-direction:column;align-items:center;padding:8px;perspective:700px}
 #ai-r{grid-area:right}#ai-l{grid-area:left}#ai-t{grid-area:top;justify-content:center}
-#center{grid-area:center;display:flex;align-items:center;justify-content:center;padding:10px;min-width:0;overflow:hidden;perspective:none;transform:none}
+#center{grid-area:center;display:flex;align-items:center;justify-content:center;padding:10px;min-width:0;overflow:hidden;perspective:none;transform:none;position:relative}
 #bottom{grid-area:bottom;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6px 10px;perspective:900px;min-width:0;overflow:hidden}
 #bottom .ht{width:calc(var(--hand-tile-w,var(--tile-w))*0.58);height:auto;aspect-ratio:19/27;font-size:max(7px,calc(var(--hand-tile-w,var(--tile-w))*0.28))}
 .p-lab{
@@ -352,29 +352,46 @@ body{
   50%{box-shadow:0 0 0 2px rgba(255,232,120,1),inset 0 0 0 1px rgba(255,250,210,1),0 0 30px rgba(255,225,110,1),0 0 46px rgba(255,205,55,.9),2px 3px 0 #8a6f48;transform:translateY(-3px) rotateX(2deg)}
 }
 #act{
-  grid-area:actions;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(52px,1fr);
-  align-items:end;column-gap:clamp(6px,1.4vw,14px);
-  padding:clamp(6px,1.2vw,10px) clamp(6px,1.6vw,16px) calc(clamp(6px,1.2vw,10px) + var(--pad-safe-b));
+  grid-area:actions;display:flex;align-items:center;justify-content:space-between;
+  gap:clamp(6px,1.2vw,12px);flex-wrap:nowrap;
+  padding:clamp(4px,1vw,8px) clamp(6px,1.4vw,14px) calc(clamp(4px,1vw,8px) + var(--pad-safe-b));
+  min-height:0;max-height:100%;
   background:linear-gradient(0deg,rgba(10,8,4,.78),rgba(8,20,12,.42));
   border-top:1px solid rgba(232,184,75,.15);
   box-shadow:0 -8px 24px rgba(0,0,0,.28);
   position:relative;z-index:2;
 }
-.act-actions{grid-column:2;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:clamp(6px,1.4vw,14px);min-width:0}
+.act-actions{
+  flex:1 1 auto;display:flex;align-items:center;justify-content:center;
+  flex-wrap:nowrap;gap:clamp(4px,1vw,10px);min-width:0;overflow:hidden;
+}
 .act-side{
-  grid-column:3;justify-self:end;align-self:end;
-  display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:52px;
+  flex:0 0 auto;display:flex;flex-direction:row;gap:6px;align-items:center;justify-content:flex-end;
 }
 .act-side .b.act-side-btn{
   display:inline-block!important;
-  min-width:52px;min-height:36px;
-  padding:8px 12px;font-size:12px;
-  border-radius:10px;
+  min-width:48px;min-height:34px;
+  padding:7px 10px;font-size:12px;
+  border-radius:10px;white-space:nowrap;
 }
 .act-side #btn-room{
   background:linear-gradient(180deg,#2d9a62,#1a6b42);color:#fff;
   box-shadow:0 3px 0 #0d3d26,0 6px 12px rgba(0,0,0,.28);
 }
+.act-actions .b{
+  min-width:clamp(48px,8vw,72px);min-height:36px;
+  padding:7px clamp(10px,1.6vw,18px);font-size:clamp(12px,1.4vw,15px);
+  white-space:nowrap;flex:0 0 auto;
+}
+.b-start-mid{
+  display:none;position:absolute;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);
+  min-width:120px;min-height:44px;padding:12px 28px;border:none;border-radius:999px;
+  font-size:18px;font-weight:800;letter-spacing:2px;cursor:pointer;color:#fff;
+  background:linear-gradient(180deg,#3bc97a,#1f8f4d);
+  box-shadow:0 4px 0 #0d3d26,0 12px 28px rgba(0,0,0,.4);
+}
+.b-start-mid.on{display:inline-block}
+.b-start-mid:active{transform:translate(-50%,-50%) translateY(2px);box-shadow:0 2px 0 #0d3d26,0 6px 14px rgba(0,0,0,.3)}
 .b{
   padding:clamp(8px,1.4vw,12px) clamp(12px,2.2vw,24px);min-width:clamp(56px,10vw,80px);min-height:40px;
   border:none;border-radius:999px;font-size:clamp(12px,1.6vw,16px);font-weight:700;
@@ -504,7 +521,7 @@ body{
   :root{
     --side:clamp(44px,12vw,64px);
     --topbar-h:auto;
-    --act-h:auto;
+    --act-h:clamp(44px,8vh,56px);
     --frame-bottom:62px;
     --quick-top:78px;
     --stock-bottom:58px;
@@ -548,9 +565,10 @@ body{
   #ai-l .ai-b,#ai-r .ai-b{transform:rotateX(4deg)}
   #ai-t .ai-b{transform:rotateX(10deg)}
   .p-lab{font-size:9px;letter-spacing:0;margin-bottom:2px;padding:2px 6px}
-  #act{padding:6px 6px calc(6px + var(--pad-safe-b));column-gap:6px}
-  .b{min-height:38px;padding:8px 12px;min-width:52px;font-size:12px}
-  .act-side .b.act-side-btn{min-height:34px;padding:6px 10px;font-size:11px}
+  #act{padding:4px 6px calc(4px + var(--pad-safe-b));gap:6px}
+  .act-actions{gap:4px}
+  .act-actions .b{min-height:34px;padding:6px 10px;min-width:46px;font-size:12px}
+  .act-side .b.act-side-btn{min-height:32px;padding:6px 8px;font-size:11px}
   #human-hand{overflow:hidden}
   .t.sel{transform:translateY(-8px) rotateX(-3deg) scale(1.03)}
   .t:hover{transform:translateY(-3px) rotateX(2deg) scale(1.01)}
@@ -618,8 +636,11 @@ body{
   #human-hand{padding:6px 6px 4px}
   .p-lab{font-size:9px;margin-bottom:1px;padding:1px 6px}
   .ai-s{padding:2px}
-  #act{padding:4px 6px calc(4px + var(--pad-safe-b));gap:6px}
-  .b{min-height:34px;padding:6px 12px;font-size:12px}
+  #act{padding:2px 6px calc(2px + var(--pad-safe-b));gap:4px;align-items:center}
+  .act-actions{gap:3px}
+  .act-actions .b{min-height:30px;padding:4px 8px;min-width:42px;font-size:11px}
+  .act-side .b.act-side-btn{min-height:28px;padding:4px 7px;font-size:10px}
+  .b-start-mid{min-width:96px;min-height:36px;padding:8px 18px;font-size:15px}
   .mb{transform:none;padding:12px 16px;max-height:min(92dvh,560px)}
   .prep-form{grid-template-columns:1fr 1fr;gap:6px}
   .t::after{display:none}
@@ -669,7 +690,7 @@ body{
   <div id="ai-r" class="ai-s"><div class="p-lab" id="lb-r"><span class="dot"></span>右家</div><div class="mr" id="meld-r"></div><div class="hb-ai"><div class="tc" id="hand-r"></div><div id="ai-win-wrap-r" class="win-sw ai-win-wrap"><span class="win-sw-lab">胡牌</span><div id="ai-win-slot-r" class="tr"></div></div></div><div class="ds" id="discard-r"></div></div>
   <div id="ai-t" class="ai-s"><div class="p-lab" id="lb-t"><span class="dot"></span>对家</div><div class="mr" id="meld-t"></div><div class="hb-ai"><div class="tr" id="hand-t"></div><div id="ai-win-wrap-t" class="win-sw ai-win-wrap"><span class="win-sw-lab">胡牌</span><div id="ai-win-slot-t" class="tr"></div></div></div><div class="ds" id="discard-t"></div></div>
   <div id="ai-l" class="ai-s"><div class="p-lab" id="lb-l"><span class="dot"></span>左家</div><div class="mr" id="meld-l"></div><div class="hb-ai"><div class="tc" id="hand-l"></div><div id="ai-win-wrap-l" class="win-sw ai-win-wrap"><span class="win-sw-lab">胡牌</span><div id="ai-win-slot-l" class="tr"></div></div></div><div class="ds" id="discard-l"></div></div>
-  <div id="center"><div id="dp"><div class="dp-empty">等待房间开始...</div></div></div>
+  <div id="center"><button type="button" id="btn-start-mid" class="b-start-mid" onclick="G.s()">开局</button><div id="dp"><div class="dp-empty">等待房间开始...</div></div></div>
   <div id="bottom"><div class="p-lab" id="lb-u"><span class="dot"></span>你</div><div class="hb"><div class="tr" id="human-hand"></div><div id="win-slot-wrap" class="win-sw"><span class="win-sw-lab">胡牌</span><div id="win-slot" class="tr"></div></div><div id="hm"></div></div></div>
   <div id="act">
     <div class="act-actions">
@@ -855,7 +876,7 @@ function renderMelds(){if(!N.state)return;var hm=el("hm");var self=N.state.melds
 function animateDiscardToPool(key){if(!key)return;var target=el("dp").querySelector('.dpt[data-dk="'+key+'"]');if(!target)return;var tr=target.getBoundingClientRect(),gr=el("game").getBoundingClientRect();var cx=gr.left+gr.width*.5-tr.width*.5,cy=gr.top+gr.height*.5-tr.height*.5;var fly=document.createElement("div");fly.className="dpt fly";fly.innerHTML=target.innerHTML;fly.style.width=tr.width+"px";fly.style.height=tr.height+"px";fly.style.left=cx+"px";fly.style.top=cy+"px";fly.style.borderLeft=target.style.borderLeft;document.body.appendChild(fly);var tk=++N.discardAnimToken;fly.animate([{left:cx+"px",top:cy+"px",transform:"scale(1.12)",opacity:1},{left:cx+"px",top:cy+"px",transform:"scale(1.08)",opacity:1}],{duration:160,fill:"forwards"}).finished.then(function(){return fly.animate([{left:cx+"px",top:cy+"px",transform:"scale(1.08)",opacity:1},{left:tr.left+"px",top:tr.top+"px",transform:"scale(1)",opacity:1}],{duration:220,easing:"cubic-bezier(.22,.61,.36,1)",fill:"forwards"}).finished}).finally(function(){if(fly.parentNode)fly.parentNode.removeChild(fly);if(tk===N.discardAnimToken){N.animatingDiscardKey=null;N.discardAnimRunningKey=null;var tg=el("dp").querySelector('.dpt[data-dk="'+key+'"]');if(tg)tg.classList.remove("ph")}})}
 function renderDiscards(){var c=el("dp");if(!c)return;if(!N.state)return;var total=0,sig=[];for(var a=0;a<4;a++){var ds=N.state.discards[a]||[];total+=ds.length;sig.push(ds.join(","))}var dead=N.state.deadTailTiles||[],showDead=N.state.phase==="ended"&&dead.length>0;var poolKey=sig.join("|")+"@"+(N.state.lastPlayer||-1)+"#"+(showDead?dead.join(","):"");if(total===0&&!showDead){if(c.dataset.pk!=="empty"){c.dataset.pk="empty";c.innerHTML=N.state.phase==="ended"?'<div class="dp-empty">本局结束</div>':'<div class="dp-empty">等待出牌...</div>'}return}var cs=["#888","#e74c3c","#e67e22","#3498db"];var lp=N.state.lastPlayer,la=(lp>=0&&N.state.discards[lp])?N.state.discards[lp]:null,li=la&&la.length?la.length-1:-1;var latestKey=(lp>=0&&li>=0)?(lp+"-"+li):null;if(latestKey!==N.lastDiscardKey){N.lastDiscardKey=latestKey;N.animatingDiscardKey=latestKey;N.discardAnimRunningKey=null}if(latestKey&&latestKey!==N.lastSpokenDiscardKey&&lp>=0&&li>=0){N.lastSpokenDiscardKey=latestKey;speakDiscard(lp,la[li])}if(c.dataset.pk===poolKey){var oldLt=c.querySelector(".dpt.lt");if(oldLt)oldLt.classList.remove("lt");var cur=latestKey?c.querySelector('.dpt[data-dk="'+latestKey+'"]'):null;if(cur)cur.classList.add("lt");if(N.animatingDiscardKey&&N.animatingDiscardKey===latestKey&&N.animatingDiscardKey!==N.discardAnimRunningKey){N.discardAnimRunningKey=N.animatingDiscardKey;var tg=c.querySelector('.dpt[data-dk="'+latestKey+'"]');if(tg)tg.classList.add("ph");setTimeout(function(){animateDiscardToPool(latestKey)},20)}return}c.dataset.pk=poolKey;c.innerHTML="";function addTile(abs,i,t,isLatest){var r=rel(abs),e=document.createElement("div");e.className="dpt";var dk=abs+"-"+i;e.dataset.dk=dk;if(isLatest)e.classList.add("lt");if(N.animatingDiscardKey===dk)e.classList.add("ph");e.style.borderLeft="3px solid "+cs[r];putGlyph(e,t);c.appendChild(e)}if(total>0){if(lp>=0&&li>=0)addTile(lp,li,la[li],true);for(var p=0;p<4;p++){var arr=N.state.discards[p]||[];for(var i=0;i<arr.length;i++){if(p===lp&&i===li)continue;addTile(p,i,arr[i],false)}}if(N.animatingDiscardKey&&N.animatingDiscardKey===latestKey&&N.animatingDiscardKey!==N.discardAnimRunningKey){N.discardAnimRunningKey=N.animatingDiscardKey;setTimeout(function(){animateDiscardToPool(latestKey)},20)}}if(showDead){var row=document.createElement("div");row.className="dp-dead-row";var lab=document.createElement("div");lab.className="dp-dead-lab";lab.textContent="牌尾翻出区（废牌，已从墙移除）";row.appendChild(lab);var wrap=document.createElement("div");wrap.className="dp-dead-tiles";for(var di=0;di<dead.length;di++){var dv=dead[di],cell=document.createElement("div");cell.className="dpt dpt-dead";if(N.state.laizi&&dv===N.state.laizi)cell.classList.add("lt");putGlyph(cell,dv);wrap.appendChild(cell)}row.appendChild(wrap);c.appendChild(row)}}
 function renderModal(){if(!N.state)return;var m=el("modal"),mw=el("m-win-wrap");if(mw){mw.classList.remove("on");mw.innerHTML=""}if(N.state.phase!=="ended"){if(m)m.classList.remove("s");return}var t=el("m-t"),s=el("m-s"),d=el("m-d");if(N.state.winType==="draw"){t.textContent="🤝 流局";s.textContent="牌墙摸完";d.textContent="平局"}else if(N.state.winner===N.seat){t.textContent="🎉 你胡了";s.textContent=N.state.gangFlower?"杠上开花":(N.state.winType==="self"?"自摸":"点炮胡");d.textContent="恭喜获胜"}else{t.textContent="😅 "+(N.state.players[N.state.winner]?N.state.players[N.state.winner].name:"他人")+" 胡了";s.textContent=N.state.gangFlower?"杠上开花":(N.state.winType==="self"?"自摸":"点炮");d.textContent="再接再厉"}if(N.state.winType!=="draw"&&N.state.winningTile)d.textContent+=" · 胡牌："+dp(N.state.winningTile);if(N.state.players){var deltas=N.state.chipDeltaThisRound,pc=[];for(var ci=0;ci<4;ci++){var pp=N.state.players[ci];if(!pp)continue;if(Array.isArray(deltas)&&deltas.length>ci){var di=Number(deltas[ci]);if(Number.isFinite(di))pc.push(pp.name+" "+fmtChipDelta(di))}}if(pc.length)d.textContent+=" · 本局输赢："+pc.join("，")}if(mw&&N.state.winType!=="draw"&&N.state.winningTile){mw.classList.add("on");var lb=document.createElement("div");lb.className="m-win-lab";lb.textContent="胡牌";mw.appendChild(lb);var dv=document.createElement("div");dv.className="t win-edge mwt";fillTileFace(dv,N.state.winningTile);mw.appendChild(dv)}if(m){if(N.endModalDismissed)m.classList.remove("s");else m.classList.add("s")}}
-function render(){var handLen=(N.state&&N.state.hand)?N.state.hand.length:-1;renderTop();renderNames();renderHand();renderAICount();renderMelds();renderDiscards();renderModal();showActs(N.state?N.state.availableActions||[]:[]);var nr=el("btn-new-round"),nrf=el("btn-new-round-float");if(N.state){var le=(N.state.phase==="lobby"||N.state.phase==="ended");if(nr){nr.style.display=le?"inline-block":"none";nr.disabled=!le}if(nrf){nrf.style.display=(N.state.phase==="ended"&&N.endModalDismissed)?"inline-block":"none";nrf.disabled=!le}}if(N._needHandFit||handLen!==N._lastHandLen){N._lastHandLen=handLen;N._needHandFit=true;scheduleFitTiles(true)}else{scheduleFitTiles(false)}}
+function render(){var handLen=(N.state&&N.state.hand)?N.state.hand.length:-1;renderTop();renderNames();renderHand();renderAICount();renderMelds();renderDiscards();renderModal();showActs(N.state?N.state.availableActions||[]:[]);var nr=el("btn-new-round"),nrf=el("btn-new-round-float"),sm=el("btn-start-mid");if(N.state){var le=(N.state.phase==="lobby"||N.state.phase==="ended");if(nr){nr.style.display=le?"inline-block":"none";nr.disabled=!le}if(nrf){nrf.style.display=(N.state.phase==="ended"&&N.endModalDismissed)?"inline-block":"none";nrf.disabled=!le}if(sm){var showMid=!!N.roomId&&le;sm.classList.toggle("on",showMid);sm.disabled=!showMid;sm.textContent=N.state.phase==="ended"?"再来一局":"开局"}}else if(sm){sm.classList.remove("on")}if(N._needHandFit||handLen!==N._lastHandLen){N._lastHandLen=handLen;N._needHandFit=true;scheduleFitTiles(true)}else{scheduleFitTiles(false)}}
 function allTileTypes(){var a=[],u=["wan","tong","tiao"];for(var s=0;s<3;s++)for(var n=1;n<=9;n++)a.push(u[s]+"_"+n);for(var i=1;i<=7;i++)a.push("h_"+i);return a}
 function renderTileHint(){if(!N.state){toast("暂无牌局数据");return}var types=allTileTypes(),cnt={},i=0;for(i=0;i<types.length;i++)cnt[types[i]]=4;function dec(t){if(cnt[t]===undefined)return;cnt[t]=Math.max(0,cnt[t]-1)}var hand=N.state.hand||[];for(i=0;i<hand.length;i++)dec(hand[i]);for(var p=0;p<4;p++){var ds=(N.state.discards&&N.state.discards[p])||[];for(i=0;i<ds.length;i++)dec(ds[i]);var ms=(N.state.melds&&N.state.melds[p])||[];for(var m=0;m<ms.length;m++){var vt=visibleMeldTiles(ms[m]);for(var j=0;j<vt.length;j++)dec(vt[j])}}var dt=N.state.deadTailTiles||[];for(i=0;i<dt.length;i++)dec(dt[i]);var list=el("tile-list");list.innerHTML="";var any=false;for(i=0;i<types.length;i++){var t=types[i],left=cnt[t];if(left<=0)continue;any=true;var item=document.createElement("div");item.className="tile-item"+(N.state.laizi&&t===N.state.laizi?" lz":"");var face=document.createElement("div");face.className="t tb-top";face.style.margin="0 auto 6px";face.style.pointerEvents="none";fillTileFace(face,t);item.appendChild(face);var nEl=document.createElement("div");nEl.className="n";nEl.textContent=dp(t);item.appendChild(nEl);var cEl=document.createElement("div");cEl.className="c";cEl.textContent="剩余 "+left;item.appendChild(cEl);list.appendChild(item)}var tc=(dt&&dt.length)||Number(N.state.deadTailCount)||0;if(tc>0){var deadItem=document.createElement("div");deadItem.className="tile-item";deadItem.style.gridColumn="1/-1";deadItem.innerHTML='<div class="n">牌尾翻出区</div><div class="c">已从墙移除 '+tc+" 张（含翻出翻牌及其后方），上表已扣除</div>";list.appendChild(deadItem);any=true}if(!any)list.innerHTML='<div style="grid-column:1/-1;color:#c8b898;padding:10px 0">当前可见信息下，已无可见剩余牌</div>';el("tile-modal").classList.add("s")}
 var G=new function(){this.hi=function(){renderTileHint()};this.thc=function(){el("tile-modal").classList.remove("s")};this.cec=function(){N.endModalDismissed=true;render()};this.op=function(){var m=el("prep-modal");if(m)m.classList.add("s")};this.pc=function(){var m=el("prep-modal");if(m)m.classList.remove("s")};this.oc=function(i){N.se=N.se===i?-1:i;N._handKey=null;updateHandSelection()};this.cr=function(){connect();N.name=el("nick").value||"玩家";send("createRoom",Object.assign({name:N.name},aiConfig()))};this.jr=function(){connect();N.name=el("nick").value||"玩家";send("joinRoom",{name:N.name,roomId:el("room-inp").value})};this.s=function(){if(!N.connected)connect();send("startGame",aiConfig())};this.d=function(){if(N.se<0){toast("请先选一张牌");return}send("actionDiscard",{index:N.se});N.se=-1};this.hu=function(){send("actionHu",{})};this.p=function(){send("actionPeng",{})};this.g=function(){if(N.se>=0){send("actionGang",{index:N.se});return}var h=(N.state&&Array.isArray(N.state.hand))?N.state.hand:[],cnt={},i=0;for(i=0;i<h.length;i++)cnt[h[i]]=(cnt[h[i]]||0)+1;var ks=[];for(var k in cnt)if(cnt[k]===4)ks.push(k);if(ks.length===1){send("actionGang",{index:h.indexOf(ks[0])});return}if(ks.length>1){toast("你有多张可杠牌，请先点选其中一张");return}send("actionGang",{})};this.x=function(){send("actionPass",{})};this.cp=function(){var r=(N.roomId||el("room-inp").value||"").trim();if(!r){toast("暂无房间号");return}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(r).then(function(){toast("已复制房间号 "+r)}).catch(function(){toast("复制失败，请手动复制")})}else{var i=el("room-inp");i.focus();i.select();try{document.execCommand("copy");toast("已复制房间号 "+r)}catch(_e){toast("复制失败，请手动复制")}}}};
