@@ -569,17 +569,22 @@ body{
 #toast.s{opacity:1;transform:translateX(-50%) translateY(0)}
 #dice-overlay{
   display:none;position:fixed;inset:0;z-index:1200;align-items:center;justify-content:center;
+  padding:max(10px,env(safe-area-inset-top,0px)) max(10px,env(safe-area-inset-right,0px)) max(10px,env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px));
   background:rgba(0,0,0,.72);backdrop-filter:blur(7px);
+  box-sizing:border-box;overflow:auto;-webkit-overflow-scrolling:touch;
 }
 #dice-overlay.on{display:flex}
 .dice-panel{
-  text-align:center;color:#f5e6c8;padding:22px 22px 16px;border-radius:18px;
+  display:flex;flex-direction:column;gap:0;
+  text-align:center;color:#f5e6c8;padding:18px 18px 12px;border-radius:18px;
   background:linear-gradient(165deg,#2a563a 0%,#163828 55%,#0c2418 100%);
   border:1.5px solid rgba(232,184,75,.55);
   box-shadow:0 24px 56px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);
-  min-width:min(90vw,380px);max-width:440px;
+  width:min(90vw,420px);max-width:440px;
+  max-height:min(88dvh,720px);min-height:0;overflow:hidden;
+  margin:auto;box-sizing:border-box;
 }
-.dice-panel h3{font-size:18px;letter-spacing:1px;margin-bottom:12px;color:#ffe7a8;font-weight:800}
+.dice-panel h3{font-size:clamp(15px,4.2vw,18px);letter-spacing:1px;margin:0 0 8px;color:#ffe7a8;font-weight:800;flex:0 0 auto}
 .dice-row{display:flex;gap:16px;justify-content:center;align-items:center;margin:10px 0 12px;perspective:600px}
 .die{
   width:54px;height:54px;border-radius:12px;position:relative;flex:0 0 auto;
@@ -615,16 +620,21 @@ body{
 .die[data-v="4"] .p1,.die[data-v="4"] .p3,.die[data-v="4"] .p5,.die[data-v="4"] .p7{display:block}
 .die[data-v="5"] .p1,.die[data-v="5"] .p3,.die[data-v="5"] .p4,.die[data-v="5"] .p5,.die[data-v="5"] .p7{display:block}
 .die[data-v="6"] .p1,.die[data-v="6"] .p3,.die[data-v="6"] .p2,.die[data-v="6"] .p6,.die[data-v="6"] .p5,.die[data-v="6"] .p7{display:block}
-.dice-sum{font-size:22px;font-weight:800;color:#ffd27a;margin:4px 0 8px}
+.dice-sum{font-size:clamp(18px,4.5vw,22px);font-weight:800;color:#ffd27a;margin:4px 0 6px}
 .dice-desc{
-  margin-top:12px;padding:12px 14px;border-radius:10px;max-width:340px;margin-left:auto;margin-right:auto;
-  background:rgba(0,0,0,.28);color:#e8dcc0;font-size:13px;line-height:1.55;
+  flex:0 0 auto;margin-top:10px;padding:10px 12px;border-radius:10px;width:100%;max-width:100%;
+  box-sizing:border-box;background:rgba(0,0,0,.28);color:#e8dcc0;
+  font-size:clamp(12px,3.2vw,13px);line-height:1.45;word-break:break-word;
 }
-.dice-dealer-list{display:flex;flex-direction:column;gap:8px;margin:8px 0 12px;text-align:left}
+.dice-dealer-list{
+  display:flex;flex-direction:column;gap:6px;margin:4px 0 8px;text-align:left;
+  flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+}
 .dice-dealer-row{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06);
-  border:1px solid rgba(255,255,255,.08);font-size:13px;opacity:.55;transition:opacity .2s ease,border-color .2s ease,background .2s ease;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 9px;border-radius:10px;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.08);font-size:12px;opacity:.55;transition:opacity .2s ease,border-color .2s ease,background .2s ease;
+  flex:0 0 auto;
 }
 .dice-dealer-row.active{opacity:1;border-color:rgba(126,195,255,.45);background:rgba(80,140,200,.16)}
 .dice-dealer-row.done{opacity:1}
@@ -632,11 +642,26 @@ body{
   border-color:rgba(232,184,75,.55);background:rgba(232,184,75,.14);
   box-shadow:0 0 12px rgba(232,184,75,.2);opacity:1;
 }
-.dice-dealer-row .nm{font-weight:700;color:#f5e6c8;min-width:0}
-.dice-dealer-row .dice-mini{display:flex;gap:6px;align-items:center}
-.dice-dealer-row .pts{font-weight:800;color:#ffd27a;letter-spacing:1px;min-width:42px;text-align:right}
-.dice-open-block{margin-top:6px}
+.dice-dealer-row .nm{font-weight:700;color:#f5e6c8;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dice-dealer-row .dice-mini{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.dice-dealer-row .pts{font-weight:800;color:#ffd27a;letter-spacing:1px;min-width:42px;text-align:right;flex:0 0 auto}
+.dice-open-block{margin-top:4px;flex:0 0 auto}
 .dice-open-block.hidden{display:none}
+@media (max-height:640px){
+  .dice-panel{padding:12px 12px 10px;max-height:min(92dvh,640px);border-radius:14px}
+  .dice-panel h3{margin-bottom:4px;font-size:15px}
+  .dice-dealer-list{gap:4px;margin:2px 0 6px}
+  .dice-dealer-row{padding:5px 8px;font-size:11px}
+  .die.sm{width:30px;height:30px}
+  .die{width:44px;height:44px}
+  .dice-row{margin:6px 0 8px;gap:12px}
+  .dice-desc{margin-top:8px;padding:8px 10px;font-size:12px;line-height:1.35}
+}
+@media (max-height:480px){
+  .dice-panel{padding:8px 10px;max-height:min(96dvh,480px)}
+  .dice-dealer-row .pts{min-width:34px}
+  .dice-desc{margin-top:6px;padding:6px 8px}
+}
 #game.dice-lock #human-hand,
 #game.dice-lock #hand-r,
 #game.dice-lock #hand-t,
