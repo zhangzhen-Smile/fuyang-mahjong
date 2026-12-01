@@ -4,8 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
 <title>阜阳麻将-联机版</title>
-<link rel="preload" as="image" href="tiles/atlas.webp?v=4" type="image/webp">
-<link rel="preload" as="image" href="tiles/atlas.png?v=4" type="image/png">
+<link rel="preload" as="image" href="tiles/atlas.webp?v=5" type="image/webp" fetchpriority="high">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -332,15 +331,9 @@ body{
   display:flex;align-items:center;justify-content:center;
   -webkit-user-select:none;user-select:none;pointer-events:none;
   background:#f7efe0;
-  opacity:0;transition:opacity .08s ease;
+  opacity:0;
 }
 .mj-face.ready{opacity:1}
-.mj-face.atlas{
-  background-repeat:no-repeat;
-  background-origin:border-box;
-  background-clip:border-box;
-  image-rendering:auto;
-}
 .mj-face img{
   width:100%;height:100%;object-fit:cover;object-position:center;
   display:block;image-rendering:auto;-webkit-user-drag:none;
@@ -914,16 +907,12 @@ body{
 <div class="mk s" id="prep-modal"><div class="mb prep-box"><h2>房间准备</h2><div class="sb">创建或加入房间后开始对局</div><div class="prep-form"><input id="nick" class="full" placeholder="昵称" value="玩家"><input id="room-inp" placeholder="房间号"><input id="ai-delay" type="number" min="150" max="3000" step="50" value="2000" placeholder="AI延迟(ms)"><label class="chk"><input id="ai-fill" type="checkbox" checked>AI补位</label><label class="chk"><input id="voice-on" type="checkbox" checked>语音播报</label></div><div class="prep-actions"><button onclick="G.cr()">创建</button><button onclick="G.jr()">加入</button><button onclick="G.s()">开局</button><button onclick="G.cp()">复制房号</button><button class="ghost" onclick="G.pc()">关闭</button></div><span id="conn">未连接</span></div></div>
 <script>
 function st(t){return t.split("_")[0]}function nm(t){return parseInt(t.split("_")[1],10)}function ih(t){return t.charAt(0)==="h"}function dp(t){if(ih(t))return["东","南","西","北","中","发","白"][nm(t)-1];return nm(t)+({wan:"万",tong:"筒",tiao:"条"}[st(t)])}
-/* 牌面素材：FluffyStuff riichi-mahjong-tiles（Public Domain / CC0）——单图集精灵 */
-var TILE_SRC_VER="4";
+/* 牌面素材：FluffyStuff riichi-mahjong-tiles（Public Domain / CC0）——图集切分后按单牌缓存 */
+var TILE_SRC_VER="5";
 var TILE_ATLAS={tw:64,th:86,cols:10,rows:4,map:{Man1:{c:0,r:0},Pin1:{c:1,r:0},Sou1:{c:2,r:0},Man2:{c:3,r:0},Pin2:{c:4,r:0},Sou2:{c:5,r:0},Man3:{c:6,r:0},Pin3:{c:7,r:0},Sou3:{c:8,r:0},Man4:{c:9,r:0},Pin4:{c:0,r:1},Sou4:{c:1,r:1},Man5:{c:2,r:1},Pin5:{c:3,r:1},Sou5:{c:4,r:1},Man6:{c:5,r:1},Pin6:{c:6,r:1},Sou6:{c:7,r:1},Man7:{c:8,r:1},Pin7:{c:9,r:1},Sou7:{c:0,r:2},Man8:{c:1,r:2},Pin8:{c:2,r:2},Sou8:{c:3,r:2},Man9:{c:4,r:2},Pin9:{c:5,r:2},Sou9:{c:6,r:2},Ton:{c:7,r:2},Nan:{c:8,r:2},Shaa:{c:9,r:2},Pei:{c:0,r:3},Chun:{c:1,r:3},Hatsu:{c:2,r:3},Haku:{c:3,r:3}}};
-var ATLAS_READY=false,ATLAS_URL="",TILE_READY={};
+var TILE_FACE_URL={},TILE_FACE_READY=false,TILE_FACE_WAIT=[],TILE_READY={};
 function supportsWebp(){try{var c=document.createElement("canvas");return !!(c.getContext&&c.getContext("2d")&&c.toDataURL("image/webp").indexOf("data:image/webp")===0)}catch(_e){return false}}
 function atlasUrl(useWebp){return "tiles/atlas."+(useWebp?"webp":"png")+"?v="+TILE_SRC_VER}
-function allTileFiles(){
-  var f=[],i;for(i=1;i<=9;i++){f.push("Man"+i+".png");f.push("Pin"+i+".png");f.push("Sou"+i+".png")}
-  return f.concat(["Ton.png","Nan.png","Shaa.png","Pei.png","Chun.png","Hatsu.png","Haku.png"]);
-}
 function tileFileOf(t){
   if(ih(t))return ["Ton","Nan","Shaa","Pei","Chun","Hatsu","Haku"][nm(t)-1]+".png";
   var u=st(t),n=nm(t),pref=u==="wan"?"Man":u==="tong"?"Pin":u==="tiao"?"Sou":null;
@@ -931,63 +920,80 @@ function tileFileOf(t){
 }
 function tileAtlasKey(t){var f=tileFileOf(t);return f?f.replace(/\.png$/,""):""}
 function tileImgSrc(t){var file=tileFileOf(t);return file?("tiles/"+file+"?v="+TILE_SRC_VER):""}
-function applyAtlasUrlToFaces(){
-  var nodes=document.querySelectorAll(".mj-face.atlas");
-  var url="url(\""+ATLAS_URL+"\")";
-  for(var i=0;i<nodes.length;i++)nodes[i].style.backgroundImage=url;
+function flushTileFaceWait(){
+  var q=TILE_FACE_WAIT;TILE_FACE_WAIT=[];
+  for(var i=0;i<q.length;i++){try{q[i]()}catch(_e){}}
 }
-function markAtlasFacesReady(){
-  var nodes=document.querySelectorAll(".mj-face.atlas:not(.ready)");
-  for(var i=0;i<nodes.length;i++)nodes[i].classList.add("ready");
+function sliceAtlasToFaces(img){
+  var tw=TILE_ATLAS.tw,th=TILE_ATLAS.th,map=TILE_ATLAS.map;
+  var c=document.createElement("canvas");
+  c.width=tw;c.height=th;
+  var ctx=c.getContext("2d",{alpha:true});
+  var keys=Object.keys(map),useWebp=supportsWebp();
+  var mime=useWebp?"image/webp":"image/png";
+  for(var i=0;i<keys.length;i++){
+    var key=keys[i],cell=map[key];
+    ctx.clearRect(0,0,tw,th);
+    ctx.drawImage(img,cell.c*tw,cell.r*th,tw,th,0,0,tw,th);
+    TILE_FACE_URL[key]=c.toDataURL(mime,0.86);
+  }
+  TILE_FACE_READY=true;
+  flushTileFaceWait();
 }
 function preloadTiles(){
   var prefer=supportsWebp();
-  ATLAS_URL=atlasUrl(prefer);
   var img=new Image();
   img.decoding="async";
-  function ok(){ATLAS_READY=true;markAtlasFacesReady()}
-  img.onload=ok;
+  function failToSingles(){
+    // 图集失败时并行预热单牌，避免开局空白
+    var files=["Man1","Pin1","Sou1","Ton","Nan","Shaa","Pei","Chun","Hatsu","Haku"];
+    for(var i=1;i<=9;i++){files.push("Man"+i);files.push("Pin"+i);files.push("Sou"+i)}
+    var seen={};
+    for(var j=0;j<files.length;j++){
+      var k=files[j];if(seen[k])continue;seen[k]=1;
+      TILE_FACE_URL[k]="tiles/"+k+".png?v="+TILE_SRC_VER;
+    }
+    TILE_FACE_READY=true;flushTileFaceWait();
+  }
+  img.onload=function(){
+    var run=function(){try{sliceAtlasToFaces(img)}catch(_e){failToSingles()}};
+    if(img.decode)img.decode().then(run).catch(run);else run();
+  };
   img.onerror=function(){
     if(prefer){
-      ATLAS_URL=atlasUrl(false);
-      applyAtlasUrlToFaces();
       var img2=new Image();
       img2.decoding="async";
-      img2.onload=ok;img2.onerror=ok;img2.src=ATLAS_URL;
+      img2.onload=function(){var run=function(){try{sliceAtlasToFaces(img2)}catch(_e){failToSingles()}};if(img2.decode)img2.decode().then(run).catch(run);else run()};
+      img2.onerror=failToSingles;
+      img2.src=atlasUrl(false);
       return;
     }
-    ok();
+    failToSingles();
   };
-  img.src=ATLAS_URL;
+  img.src=atlasUrl(prefer);
 }
 function putGlyph(e,t){
   var g=document.createElement("div");
   g.className="mj-face";
-  var key=tileAtlasKey(t),cell=key&&TILE_ATLAS.map[key];
-  if(cell&&ATLAS_URL){
-    g.classList.add("atlas");
-    g.style.backgroundImage="url(\""+ATLAS_URL+"\")";
-    g.style.backgroundSize=(TILE_ATLAS.cols*100)+"% "+(TILE_ATLAS.rows*100)+"%";
-    g.style.backgroundPosition="calc("+(0-cell.c)+" * 100%) calc("+(0-cell.r)+" * 100%)";
-    if(ATLAS_READY)g.classList.add("ready");
-  }else{
-    var src=tileImgSrc(t);
-    if(src){
-      var img=document.createElement("img");
-      img.alt=dp(t);img.draggable=false;img.decoding="async";img.loading="eager";
-      function mark(){g.classList.add("ready")}
-      if(TILE_READY[src]){img.src=src;mark()}
-      else{
-        img.onload=function(){TILE_READY[src]=true;mark()};
-        img.onerror=mark;img.src=src;
-        if(img.complete&&img.naturalWidth){TILE_READY[src]=true;mark()}
-      }
-      g.appendChild(img);
-    }else{
-      g.textContent=dp(t);g.classList.add("ready");
-    }
+  var key=tileAtlasKey(t);
+  function finishText(){g.textContent=dp(t);g.classList.add("ready")}
+  function show(src){
+    if(!src){finishText();return}
+    if(g.querySelector("img"))return;
+    var img=document.createElement("img");
+    img.alt=dp(t);img.draggable=false;img.decoding="async";
+    function mark(){g.classList.add("ready")}
+    img.onload=mark;img.onerror=function(){if(!g.classList.contains("ready"))finishText()};
+    g.appendChild(img);
+    img.src=src;
+    if(img.complete&&img.naturalWidth)mark();
   }
-  if(getComputedStyle(e).position==="static")e.style.position="relative";
+  if(key&&TILE_FACE_URL[key])show(TILE_FACE_URL[key]);
+  else if(key){
+    TILE_FACE_WAIT.push(function(){show(TILE_FACE_URL[key]||tileImgSrc(t))});
+    if(TILE_FACE_READY)show(tileImgSrc(t));
+  }else finishText();
+  e.style.position="relative";
   e.appendChild(g);
   e.title=dp(t);
   e.setAttribute("aria-label",dp(t));
