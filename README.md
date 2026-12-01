@@ -2,9 +2,11 @@
 
 一个用 Node.js + 原生 WebSocket 写的网页版阜阳麻将，支持创建房间、邀请好友加入、AI 补位、开局对战。
 
-- 前端：单文件 `index.html`（原生 JS + Canvas/CSS，无构建步骤）
+- 前端：单文件 `index.html`（原生 JS + CSS，无构建步骤）
 - 后端：`server.js`（Node.js + `ws`，负责房间、牌局状态与广播）
 - 通信：浏览器与服务器之间走 **根路径 WebSocket**（`ws://` / `wss://` 自动跟随页面协议）
+- 线上服务：`https://fuyang-mahjong.onrender.com`（网页与微信小游戏共用）
+- 微信小游戏：`minigame/`（Canvas 客户端，说明见该目录 README 与 `docs/wechat-minigame.md`）
 
 ## 本地运行
 
@@ -29,6 +31,8 @@ PORT=8888 node server.js
 |---|---|
 | `index.html` | 前端页面（界面 + 交互 + WebSocket 客户端） |
 | `server.js` | 后端服务（房间管理、牌局逻辑、消息广播） |
+| `minigame/` | 微信小游戏（Canvas，对接同一 WebSocket 服务） |
+| `docs/wechat-minigame.md` | 小游戏与网页双端联通说明 |
 | `package.json` / `package-lock.json` | 依赖（仅 `ws`） |
 | `start.sh` | 一键启动：拉起 node 服务并打印访问地址 |
 | `tunnel.sh` | 公网隧道守护脚本（把本地 8888 映射到公网 https 地址） |

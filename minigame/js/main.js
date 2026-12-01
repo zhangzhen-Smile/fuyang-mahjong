@@ -1,0 +1,1613 @@
+const { createNet } = require("./net");
+const { dp, T, roundRectPath } = require("./tiles");
+const { computeLayout } = require("./layout");
+const { createDiceCeremony, diceKey } = require("./dice");
+const { createVoice } = require("./voice");
+
+const Voice = createVoice();
+
+const SESS_KEY = "fy_mj_sess_v1";
+const canvas = wx.createCanvas();
+const ctx = canvas.getContext("2d");
+
+function getWindowSize() {
+  try {
+    if (wx.getWindowInfo) {
+      const w = wx.getWindowInfo();
+      return { W: w.windowWidth, H: w.windowHeight, dpr: w.pixelRatio || 1 };
+    }
+  } catch (_e) {}
+  const sys = wx.getSystemInfoSync();
+  return { W: sys.windowWidth, H: sys.windowHeight, dpr: sys.pixelRatio || 1 };
+}
+
+let { W, H, dpr } = getWindowSize();
+let L = computeLayout(W, H);
+
+function resizeCanvas() {
+  const sz = getWindowSize();
+  W = sz.W;
+  H = sz.H;
+  dpr = sz.dpr || 1;
+  canvas.width = Math.floor(W * dpr);
+  canvas.height = Math.floor(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  L = computeLayout(W, H);
+}
+
+resizeCanvas();
+
+const state = {
+  screen: "lobby",
+  conn: "未连接",
+  toast: "",
+  toastUntil: 0,
+  name: "玩家",
+  roomInput: "",
+  roomId: null,
+  seat: null,
+  reconnectToken: null,
+  aiFill: true,
+  aiDelayMs: 2000,
+  game: null,
+  se: -1,
+  buttons: [],
+  editing: null,
+  turnInfo: "等待连接",
+  _lastEv: 0,
+  endModalDismissed: false,
+  showHint: false,
+  showRoom: false,
+  hintScroll: 0,
+  newDrawIdx: -1,
+  prevHandLen: -1,
+  swipe: null,
+  lastDiceKey: "",
+  lastSpokenDiscardKey: null,
+  openingHold: false,
+  /** 冷启动读到的可续局会话；需用户点「继续上局」才重连，避免一打开就进房/掷骰 */
+  pendingSession: null,
+  /** 独立续局弹窗（与房间准备面板分离） */
+  showResumeModal: false,
+  /** 本次进程内曾进入后台，再次 onShow 时允许静默重连 */
+  allowSilentReconnect: false
+};
+
+function seatAbsName(abs) {
+  const p = state.game && state.game.players && state.game.players[abs];
+  return (p && p.name) || ["东", "南", "西", "北"][abs] || ("座位" + abs);
+}
+function seatViewName(abs) {
+  return ["你", "右家", "对家", "左家"][rel(abs)] || ("座位" + abs);
+}
+function seatRoleFromDealer(abs) {
+  if (!state.game) return "座位";
+  const d = state.game.dealer || 0;
+  return ["庄家", "下家", "对家", "上家"][(abs - d + 4) % 4];
+}
+
+function syncSpokenDiscardKey(g) {
+  if (!g || g.phase !== "playing") {
+    state.lastSpokenDiscardKey = null;
+    return;
+  }
+  const lp = g.lastPlayer;
+  const la = lp >= 0 && g.discards ? g.discards[lp] : null;
+  const li = la && la.length ? la.length - 1 : -1;
+  state.lastSpokenDiscardKey = lp >= 0 && li >= 0 ? lp + "-" + li : null;
+}
+
+/** 对齐网页 dice-lock：仪式期间不展示手牌/牌河/操作（先掷骰，再揭牌） */
+function viewGame(g) {
+  if (!g) return g;
+  if (!state.openingHold && !Dice.lock) return g;
+  return Object.assign({}, g, {
+    hand: [],
+    handCounts: [0, 0, 0, 0],
+    discards: [[], [], [], []],
+    lastPlayer: -1,
+    lastTile: null,
+    melds: [[], [], [], []],
+    availableActions: [],
+    wallLeft: g.wallLeft,
+    laizi: null,
+    flipTile: null
+  });
+}
+
+const Dice = createDiceCeremony({
+  seatAbsName,
+  seatViewName,
+  seatRoleFromDealer,
+  speakEvent(msg) {
+    Voice.speakEvent(msg);
+  },
+  onDone() {
+    // 对齐网页：仪式结束才「揭开」手牌；若服务端 diceRevealUntil 未到，再稍等
+    const until = state.game && state.game.diceRevealUntil;
+    const left = until ? Math.max(0, until - Date.now()) : 0;
+    const release = () => {
+      state.openingHold = false;
+      syncSpokenDiscardKey(state.game);
+    };
+    if (left > 40) setTimeout(release, left);
+    else release();
+  }
+});
+
+function toast(msg) {
+  // 掷骰锁期间不打断仪式（网页 dice-lock 时也不应刷出牌提示）
+  if (Dice.lock || state.openingHold) {
+    if (/出牌|碰|杠|胡|摸/.test(String(msg || ""))) return;
+  }
+  state.toast = String(msg || "");
+  state.toastUntil = Date.now() + 2200;
+}
+
+function persist() {
+  try {
+    if (state.roomId == null || state.seat == null || !state.reconnectToken) {
+      wx.removeStorageSync(SESS_KEY);
+      return;
+    }
+    wx.setStorageSync(SESS_KEY, {
+      roomId: state.roomId,
+      seat: state.seat,
+      token: state.reconnectToken,
+      name: state.name || "玩家"
+    });
+  } catch (_e) {}
+}
+
+function restore() {
+  try {
+    const s = wx.getStorageSync(SESS_KEY);
+    if (!s || s.roomId == null || s.seat == null || !s.token) return;
+    // 冷启动只挂起会话，不自动进房；房间号不预填到输入框（离开后保持空白）
+    state.pendingSession = {
+      roomId: s.roomId,
+      seat: s.seat,
+      token: s.token,
+      name: s.name || "玩家"
+    };
+    if (s.name) state.name = s.name;
+    state.showResumeModal = true;
+  } catch (_e) {}
+}
+
+/** 清本地会话凭证（存储 + pending） */
+function clearSession() {
+  state.reconnectToken = null;
+  state.pendingSession = null;
+  state.showResumeModal = false;
+  state.allowSilentReconnect = false;
+  try { wx.removeStorageSync(SESS_KEY); } catch (_e) {}
+}
+
+/** 回到干净大厅：牌局/掷骰/房间号等一并复位 */
+function resetToLobby(opts) {
+  const o = opts || {};
+  if (Dice && typeof Dice.stop === "function") Dice.stop();
+  state.roomId = null;
+  state.seat = null;
+  state.game = null;
+  state.screen = "lobby";
+  state.showRoom = false;
+  state.showHint = false;
+  state.openingHold = false;
+  state.se = -1;
+  state._lastEv = 0;
+  state.lastSpokenDiscardKey = null;
+  state.lastDiceKey = "";
+  state.newDrawIdx = -1;
+  state.endModalDismissed = false;
+  state.hintScroll = 0;
+  state.editing = null;
+  if (o.clearRoomInput !== false) state.roomInput = "";
+  if (o.clearSession !== false) clearSession();
+  else {
+    state.pendingSession = null;
+    state.showResumeModal = false;
+  }
+}
+
+function continuePendingSession() {
+  const s = state.pendingSession;
+  if (!s) return toast("没有可继续的对局");
+  state.roomId = s.roomId;
+  state.seat = s.seat;
+  state.reconnectToken = s.token;
+  if (s.name) state.name = s.name;
+  state.roomInput = String(s.roomId);
+  state.pendingSession = null;
+  state.showResumeModal = false;
+  state.showRoom = false;
+  state.allowSilentReconnect = false;
+  persist();
+  net.send("reconnect", {
+    roomId: state.roomId,
+    seat: state.seat,
+    token: state.reconnectToken,
+    name: state.name || "玩家"
+  });
+  toast("正在回到房间 " + state.roomId);
+}
+
+function discardPendingSession() {
+  try { wx.hideKeyboard(); } catch (_e) {}
+  resetToLobby({ clearRoomInput: true, clearSession: true });
+  toast("已离开上次房间");
+}
+
+function seatIdx() {
+  const s = state.seat;
+  if (s == null) return null;
+  const n = typeof s === "number" ? s : parseInt(s, 10);
+  return Number.isFinite(n) ? n : null;
+}
+function mapAbs(r) {
+  const si = seatIdx();
+  return si == null ? r : (si + r) % 4;
+}
+function rel(a) {
+  const si = seatIdx();
+  return si == null ? a : (a - si + 4) % 4;
+}
+
+function updateTurnInfo(g) {
+  if (!g) {
+    state.turnInfo = state.roomId ? ("房间 " + state.roomId) : "等待连接";
+    return;
+  }
+  if (Dice.lock) state.turnInfo = "掷骰中，稍后发牌";
+  else if (g.phase === "lobby") state.turnInfo = "等待开局";
+  else if (g.phase === "ended") state.turnInfo = "本局结束";
+  else if (g.phase === "playing") state.turnInfo = rel(g.current) === 0 ? "你的回合" : "其他玩家回合";
+  else state.turnInfo = "对局中";
+}
+
+/** 开局瞬间：尚无出牌/副露，才适合播掷骰仪式 */
+function isFreshOpeningBoard(s) {
+  if (!s || s.phase !== "playing") return false;
+  const ds = s.discards || [];
+  for (let i = 0; i < 4; i++) {
+    if (ds[i] && ds[i].length) return false;
+  }
+  const ms = s.melds || [];
+  for (let i = 0; i < 4; i++) {
+    if (ms[i] && ms[i].length) return false;
+  }
+  return true;
+}
+
+/** 是否应播放掷骰（纯逻辑，便于自测） */
+function shouldPlayDice(prev, next) {
+  if (!prev || !next || !next.dice || next.phase !== "playing") return false;
+  if (!isFreshOpeningBoard(next)) return false;
+  const prevDice = prev.dice ? diceKey(prev.dice, prev.round) : "";
+  const nextDice = diceKey(next.dice, next.round);
+  if (!nextDice || nextDice === prevDice) return false;
+  return prev.phase !== "playing" || prevDice !== nextDice;
+}
+
+const net = createNet({
+  status(t) { state.conn = t; },
+  open() {
+    // 仅「本局进程内从后台回来」或用户已点继续上局后才静默重连；冷启动不自动进房
+    if (
+      state.allowSilentReconnect &&
+      state.roomId != null &&
+      state.seat != null &&
+      state.reconnectToken
+    ) {
+      net.send("reconnect", {
+        roomId: state.roomId,
+        seat: state.seat,
+        token: state.reconnectToken,
+        name: state.name || "玩家"
+      });
+    }
+  },
+  message(m) {
+    if (m.type === "joined") {
+      state.roomId = m.payload.roomId;
+      state.seat = m.payload.seat;
+      if (m.payload.reconnectToken) state.reconnectToken = m.payload.reconnectToken;
+      state.roomInput = state.roomId;
+      state.pendingSession = null;
+      state.showResumeModal = false;
+      state.showRoom = false;
+      persist();
+      toast(m.payload.reconnected ? ("已重连 " + state.roomId) : ("已加入 " + state.roomId));
+      return;
+    }
+    if (m.type === "error") {
+      const msg = (m.payload && m.payload.message) || "操作失败";
+      toast(msg);
+      if (/重连凭证无效|房间不存在|已解散|重连失败/.test(msg)) {
+        resetToLobby({ clearRoomInput: true, clearSession: true });
+      }
+      return;
+    }
+    if (m.type === "state") {
+      const prev = state.game;
+      const s = m.payload;
+      // 新摸牌高亮
+      if (prev && Array.isArray(prev.hand) && s && Array.isArray(s.hand) && s.hand.length === prev.hand.length + 1) {
+        const cnt = {};
+        for (let i = 0; i < prev.hand.length; i++) cnt[prev.hand[i]] = (cnt[prev.hand[i]] || 0) + 1;
+        let drawn = null;
+        for (let j = 0; j < s.hand.length; j++) {
+          const t = s.hand[j];
+          cnt[t] = (cnt[t] || 0) - 1;
+          if (cnt[t] < 0) { drawn = t; break; }
+        }
+        state.newDrawIdx = drawn != null ? s.hand.lastIndexOf(drawn) : s.hand.length - 1;
+      } else if (!s || !Array.isArray(s.hand) || (prev && Array.isArray(prev.hand) && s.hand.length <= prev.hand.length)) {
+        state.newDrawIdx = -1;
+      }
+      const showDice = shouldPlayDice(prev, s);
+      if (s && s.phase !== "ended") state.endModalDismissed = false;
+      state.game = s;
+      updateTurnInfo(s);
+      // 有牌局状态后固定在牌桌；房间用浮层，避免点「房间」后无法返回
+      if (s) state.screen = "table";
+      if (showDice) {
+        state.showRoom = false;
+        state.showHint = false;
+        state.openingHold = true;
+        state.lastSpokenDiscardKey = null;
+        Dice.start(s.dice, s.round);
+      }
+      if (s && s.phase === "ended" && prev && prev.phase !== "ended") {
+        state.showRoom = false;
+        state.showHint = false;
+        state.endModalDismissed = false;
+        const wname = (s.winner != null && s.players && s.players[s.winner]) ? s.players[s.winner].name : "";
+        if (s.winType === "draw") toast("流局");
+        else if (s.winner === state.seat) {
+          toast(s.gangFlower ? "杠上开花，你胡了" : "你胡了");
+          Voice.speakEvent(s.gangFlower ? "杠上开花" : "自摸胡牌");
+        } else if (wname) {
+          toast((s.gangFlower ? "杠上开花 · " : "") + wname + " 胡了");
+          Voice.speakEvent(s.gangFlower ? "杠上开花" : "点炮胡");
+        }
+      }
+      if (s && s.events && s.events.length) {
+        const ev = s.events[s.events.length - 1];
+        if (ev && ev.message && ev.ts > (state._lastEv || 0)) {
+          state._lastEv = ev.ts;
+          const diceBusy = showDice || Dice.lock || state.openingHold;
+          if (s.phase === "ended" && prev && prev.phase !== "ended") {
+            // 终局主提示已处理
+          } else if (diceBusy) {
+            // 掷骰仪式中不刷出牌/开局碎提示（与网页 dice-lock 一致）
+          } else if (!/掷骰|定庄|开牌|续庄|连庄|牌局开始|翻牌/.test(ev.message)) {
+            toast(ev.message);
+            Voice.speakEvent(ev.message);
+          }
+        }
+      }
+      // 最新出牌播报（仪式期间不播，结束后从当前牌河同步，不补播积压）
+      if (s && s.phase === "playing" && !Dice.lock && !state.openingHold) {
+        const lp = s.lastPlayer;
+        const la = lp >= 0 && s.discards ? s.discards[lp] : null;
+        const li = la && la.length ? la.length - 1 : -1;
+        const latestKey = lp >= 0 && li >= 0 ? lp + "-" + li : null;
+        if (latestKey && latestKey !== state.lastSpokenDiscardKey) {
+          state.lastSpokenDiscardKey = latestKey;
+          Voice.speakDiscard(lp, dp(la[li]));
+        }
+      }
+      if (s && s.phase !== "playing") state.lastSpokenDiscardKey = null;
+    }
+  }
+});
+
+function fmtChipDelta(n) {
+  const x = Math.round(Number(n) || 0);
+  if (x > 0) return "+" + x;
+  return String(x);
+}
+
+function allTileTypes() {
+  const t = [];
+  for (let i = 1; i <= 9; i++) {
+    t.push("wan_" + i);
+    t.push("tong_" + i);
+    t.push("tiao_" + i);
+  }
+  for (let i = 1; i <= 7; i++) t.push("h_" + i);
+  return t;
+}
+
+function visibleMeldTiles(m) {
+  const ts = (m && Array.isArray(m.tiles)) ? m.tiles : [];
+  if (m && m.type === "gang") return ts.slice(0, 4);
+  if (ts.length <= 3) return ts.slice();
+  return ts.slice(0, 3);
+}
+
+function handCountOf(g, abs) {
+  if (!g) return 0;
+  if (Array.isArray(g.handCounts) && Number.isFinite(g.handCounts[abs])) return g.handCounts[abs];
+  if (Array.isArray(g.hands)) {
+    if (typeof g.hands[abs] === "number") return g.hands[abs];
+    if (Array.isArray(g.hands[abs])) return g.hands[abs].length;
+  }
+  if (abs === state.seat && Array.isArray(g.hand)) return g.hand.length;
+  return 0;
+}
+
+function getShowdownHand(g, abs) {
+  if (!g || g.phase !== "ended") return null;
+  if (g.allHands && Array.isArray(g.allHands[abs])) return g.allHands[abs].slice();
+  if (abs === state.seat && Array.isArray(g.hand)) return g.hand.slice();
+  return null;
+}
+
+function buildHintRows(g) {
+  const types = allTileTypes();
+  const cnt = {};
+  for (let i = 0; i < types.length; i++) cnt[types[i]] = 4;
+  function dec(t) {
+    if (cnt[t] === undefined) return;
+    cnt[t] = Math.max(0, cnt[t] - 1);
+  }
+  const hand = g.hand || [];
+  for (let i = 0; i < hand.length; i++) dec(hand[i]);
+  for (let p = 0; p < 4; p++) {
+    const ds = (g.discards && g.discards[p]) || [];
+    for (let i = 0; i < ds.length; i++) dec(ds[i]);
+    const ms = (g.melds && g.melds[p]) || [];
+    for (let m = 0; m < ms.length; m++) {
+      const vt = visibleMeldTiles(ms[m]);
+      for (let j = 0; j < vt.length; j++) dec(vt[j]);
+    }
+  }
+  const dt = g.deadTailTiles || [];
+  for (let i = 0; i < dt.length; i++) dec(dt[i]);
+  const rows = [];
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i];
+    if (cnt[t] > 0) rows.push({ tile: t, left: cnt[t], lz: !!(g.laizi && t === g.laizi) });
+  }
+  return { rows, dead: dt.slice() };
+}
+
+function aiConfig() {
+  return { aiFillEnabled: !!state.aiFill, aiDelayMs: state.aiDelayMs };
+}
+
+function addBtn(list, id, label, x, y, w, h, enabled, style) {
+  list.push({ id, label, x, y, w, h, enabled: enabled !== false, style: style || "primary" });
+}
+
+function hitButtons(x, y) {
+  const list = state.buttons || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i];
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+  }
+  return null;
+}
+
+function fillRound(x, y, w, h, r, fill, stroke, lw) {
+  roundRectPath(ctx, x, y, w, h, r);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw || 1;
+    ctx.stroke();
+  }
+}
+
+function drawPill(x, y, w, h, text, opts) {
+  const o = opts || {};
+  fillRound(x, y, w, h, h / 2, o.fill || "rgba(0,0,0,.28)", o.stroke || "rgba(232,184,75,.22)", o.lw || 1);
+  ctx.fillStyle = o.color || "#f0e0c0";
+  ctx.font = (o.bold ? "bold " : "") + (o.fs || 11) + "px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+}
+
+function draw3DButton(b) {
+  const enabled = b.enabled !== false;
+  const styles = {
+    primary: ["#3ccf7a", "#1f9a55", "#0c5230", "#d8ffe8"],
+    danger: ["#ff6b5b", "#d94133", "#7a1c14", "#ffe4e0"],
+    warn: ["#ffc04d", "#e09a12", "#7a5208", "#fff1d0"],
+    gang: ["#c07bff", "#8e44d8", "#4a1f78", "#f0e0ff"],
+    mute: ["#9aa5a8", "#6b7578", "#3a4244", "#eef1f2"],
+    ghost: ["rgba(255,255,255,.18)", "rgba(255,255,255,.08)", "rgba(0,0,0,.28)", "#f5e6c8"]
+  };
+  const pal = styles[b.style] || styles.primary;
+  const r = Math.min(12, b.h * 0.32);
+  ctx.save();
+  if (!enabled) ctx.globalAlpha = 0.42;
+  fillRound(b.x, b.y + 3, b.w, b.h, r, pal[2]);
+  const grd = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+  grd.addColorStop(0, pal[0]);
+  grd.addColorStop(0.55, pal[1]);
+  grd.addColorStop(1, pal[1]);
+  fillRound(b.x, b.y, b.w, b.h, r, grd);
+  // top gloss
+  ctx.save();
+  roundRectPath(ctx, b.x + 1, b.y + 1, b.w - 2, Math.max(6, b.h * 0.42), r);
+  ctx.fillStyle = "rgba(255,255,255,.18)";
+  ctx.fill();
+  ctx.restore();
+  fillRound(b.x, b.y, b.w, b.h, r, null, "rgba(255,255,255,.18)", 1);
+  ctx.fillStyle = b.style === "ghost" ? pal[3] : "#fff";
+  ctx.font = "bold " + Math.max(13, Math.round(b.h * 0.38)) + "px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0,0,0,.35)";
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetY = 1;
+  ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 - 0.5);
+  ctx.restore();
+}
+
+function drawBackground() {
+  const grd = ctx.createRadialGradient(W * 0.5, H * 0.38, 20, W * 0.5, H * 0.55, Math.max(W, H) * 0.82);
+  grd.addColorStop(0, "#1f7a45");
+  grd.addColorStop(0.42, "#0f4a2c");
+  grd.addColorStop(0.78, "#0a2c1a");
+  grd.addColorStop(1, "#06160e");
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, W, H);
+  // subtle felt grain
+  ctx.save();
+  ctx.globalAlpha = 0.045;
+  for (let i = 0; i < 90; i++) {
+    const x = (i * 97 + 13) % W;
+    const y = (i * 53 + 29) % H;
+    ctx.fillStyle = i % 2 ? "#fff" : "#000";
+    ctx.fillRect(x, y, 2, 2);
+  }
+  ctx.restore();
+  // vignette
+  const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.2, W / 2, H / 2, Math.max(W, H) * 0.72);
+  vig.addColorStop(0, "rgba(0,0,0,0)");
+  vig.addColorStop(1, "rgba(0,0,0,.38)");
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawTableFrame() {
+  const t = L.areas.table;
+  const rr = 20;
+  // outer wood shelf
+  const wood = ctx.createLinearGradient(t.x, t.y, t.x + t.w, t.y + t.h);
+  wood.addColorStop(0, "#6e4224");
+  wood.addColorStop(0.35, "#8a5730");
+  wood.addColorStop(0.7, "#5c381c");
+  wood.addColorStop(1, "#4a2c14");
+  fillRound(t.x, t.y, t.w, t.h, rr, wood);
+  // inner gold rail
+  fillRound(t.x + 5, t.y + 5, t.w - 10, t.h - 10, rr - 3, null, "rgba(232,184,75,.55)", 2);
+  // felt
+  const felt = ctx.createRadialGradient(t.x + t.w * 0.5, t.y + t.h * 0.4, 12, t.x + t.w * 0.5, t.y + t.h * 0.48, t.w * 0.58);
+  felt.addColorStop(0, "#2f9a58");
+  felt.addColorStop(0.45, "#176b3a");
+  felt.addColorStop(1, "#0c3d24");
+  fillRound(t.x + 10, t.y + 10, t.w - 20, t.h - 20, rr - 6, felt);
+  // soft table light
+  ctx.save();
+  roundRectPath(ctx, t.x + 10, t.y + 10, t.w - 20, t.h - 20, rr - 6);
+  ctx.clip();
+  const spot = ctx.createRadialGradient(t.x + t.w * 0.5, t.y + t.h * 0.32, 8, t.x + t.w * 0.5, t.y + t.h * 0.4, t.w * 0.42);
+  spot.addColorStop(0, "rgba(255,255,220,.10)");
+  spot.addColorStop(1, "rgba(255,255,220,0)");
+  ctx.fillStyle = spot;
+  ctx.fillRect(t.x, t.y, t.w, t.h);
+  ctx.restore();
+  // inner stitch line
+  fillRound(t.x + 14, t.y + 14, t.w - 28, t.h - 28, rr - 8, null, "rgba(210,160,90,.22)", 1);
+}
+
+function drawTopbar(g) {
+  const a = L.areas.topbar;
+  const bar = ctx.createLinearGradient(0, 0, 0, a.h);
+  bar.addColorStop(0, "rgba(24,16,8,.94)");
+  bar.addColorStop(1, "rgba(8,18,12,.78)");
+  ctx.fillStyle = bar;
+  ctx.fillRect(a.x, a.y, a.w, a.h);
+  ctx.strokeStyle = "rgba(232,184,75,.2)";
+  ctx.beginPath();
+  ctx.moveTo(0, a.h - 0.5);
+  ctx.lineTo(W, a.h - 0.5);
+  ctx.stroke();
+
+  // brand
+  const bx = 12, bh = 26, by = (a.h - bh) / 2, bw = 78;
+  fillRound(bx, by, bw, bh, 8, "rgba(232,184,75,.14)", "rgba(232,184,75,.4)", 1);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.font = "bold " + Math.max(12, L.uiFs + 1) + "px sans-serif";
+  ctx.fillStyle = "#ffe7a8";
+  ctx.fillText("阜阳麻将", bx + bw / 2, by + bh / 2);
+
+  const rnd = g ? (g.round || 1) : 1;
+  const dlr = g ? ["东", "南", "西", "北"][rel(g.dealer || 0)] : "-";
+  const wall = g ? (Dice.lock ? "--" : (g.wallLeft || 0)) : "-";
+  const room = g && g.roomId ? g.roomId : (state.roomId || "-");
+  let px = bx + bw + 10;
+  const ph = 22;
+  const py = (a.h - ph) / 2;
+  const pills = g && g.phase === "lobby"
+    ? ["等待开局", "房 " + room]
+    : ["第" + rnd + "局", "庄·" + dlr, "余 " + wall, "房 " + room];
+  ctx.font = (L.uiFs - 1) + "px sans-serif";
+  const maxPillX = W * 0.58;
+  for (let i = 0; i < pills.length; i++) {
+    const tw = Math.max(48, ctx.measureText(pills[i]).width + 16);
+    if (px + tw > maxPillX) break;
+    drawPill(px, py, tw, ph, pills[i], { fs: L.uiFs - 1, color: "#e8dcc0" });
+    px += tw + 6;
+  }
+
+  if (g && g.laizi && !Dice.lock && g.phase === "playing") {
+    const tw = 17, th = 24;
+    const lx = Math.min(px + 4, W * 0.6);
+    T.drawFace(ctx, g.laizi, lx, (a.h - th) / 2, tw, th, { lz: true });
+    ctx.fillStyle = "#e8b84b";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("赖", lx + tw + 3, a.h / 2);
+  }
+
+  const online = state.conn.indexOf("已连接") >= 0;
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#ffe7a8";
+  ctx.font = "bold " + L.uiFs + "px sans-serif";
+  ctx.fillText(state.turnInfo, W - 14, a.h / 2 - 7);
+  ctx.fillStyle = online ? "#7ddea8" : "#c8b898";
+  ctx.font = "10px sans-serif";
+  ctx.fillText(state.conn, W - 14, a.h / 2 + 9);
+}
+
+function drawPlayerLabel(text, x, y, active, align) {
+  ctx.save();
+  ctx.font = "11px sans-serif";
+  const tw = Math.min(ctx.measureText(text).width + 18, L.areas.top.w * 0.9);
+  const th = 22;
+  let lx = x;
+  if (align === "center") lx = x - tw / 2;
+  if (align === "right") lx = x - tw;
+  fillRound(lx, y - th / 2, tw, th, 11, active ? "rgba(232,184,75,.3)" : "rgba(0,0,0,.4)", active ? "rgba(232,184,75,.5)" : "rgba(255,255,255,.08)", 1);
+  if (active) {
+    ctx.fillStyle = "#ffd27a";
+    ctx.beginPath();
+    ctx.arc(lx + 9, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = active ? "#fff3cc" : "#e4d6b8";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const label = text.length > 22 ? text.slice(0, 21) + "…" : text;
+  ctx.fillText(label, lx + (active ? 16 : 9), y);
+  ctx.restore();
+}
+
+function chipOf(g, abs) {
+  if (!g) return 100;
+  if (Array.isArray(g.chips) && Number.isFinite(g.chips[abs])) return g.chips[abs];
+  const p = g.players && g.players[abs];
+  if (p && Number.isFinite(p.chips)) return p.chips;
+  return 100;
+}
+
+function playerCaption(g, r) {
+  const abs = mapAbs(r);
+  const p = g.players && g.players[abs];
+  const who = ["你", "右家", "对家", "左家"][r];
+  const name = (p && p.name) || who;
+  const tag = p && p.isAI ? "·AI" : "";
+  const off = p && !p.connected ? "·离线" : "";
+  return who + " " + name + tag + off + "  " + chipOf(g, abs) + "筹";
+}
+
+function drawDiscardPool(g) {
+  const c = L.areas.center;
+  const pad = 10;
+  const boxX = c.x + pad;
+  const boxY = c.y + pad;
+  const boxW = c.w - pad * 2;
+  const boxH = Math.max(60, c.h - pad * 2 - 8);
+  fillRound(boxX, boxY, boxW, boxH, 14, "rgba(4,24,14,.62)", "rgba(122,78,36,.9)", 2);
+  fillRound(boxX + 3, boxY + 3, boxW - 6, boxH - 6, 12, null, "rgba(232,184,75,.28)", 1);
+  // soft well shadow
+  const well = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
+  well.addColorStop(0, "rgba(255,255,255,.04)");
+  well.addColorStop(0.5, "rgba(0,0,0,0)");
+  well.addColorStop(1, "rgba(0,0,0,.18)");
+  fillRound(boxX + 3, boxY + 3, boxW - 6, boxH - 6, 12, well);
+
+  const dw = L.dptW;
+  const dh = L.dptH;
+  const gap = 3;
+  const tiles = [];
+  for (let a = 0; a < 4; a++) {
+    const ds = (g.discards && g.discards[a]) || [];
+    for (let i = 0; i < ds.length; i++) tiles.push({ t: ds[i], a });
+  }
+  if (!tiles.length) {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const cx = boxX + boxW / 2;
+    const cy = boxY + boxH / 2;
+    if (g.phase === "lobby") {
+      ctx.fillStyle = "#ffe7a8";
+      ctx.font = "bold 15px sans-serif";
+      ctx.fillText("房间已就绪", cx, cy - 12);
+      ctx.fillStyle = "rgba(220,200,160,.8)";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("点击下方「开局」开始本局", cx, cy + 12);
+    } else if (g.phase === "ended") {
+      ctx.fillStyle = "rgba(232,210,160,.8)";
+      ctx.font = "13px sans-serif";
+      ctx.fillText("本局结束", cx, cy);
+    } else {
+      ctx.fillStyle = "rgba(232,210,160,.72)";
+      ctx.font = "13px sans-serif";
+      ctx.fillText("牌河空置 · 等待出牌", cx, cy);
+    }
+    return;
+  }
+  const cols = Math.max(6, Math.floor((boxW - 8) / (dw + gap)));
+  const rows = Math.ceil(tiles.length / cols);
+  const usedH = rows * (dh + gap) - gap;
+  const startY = boxY + Math.max(6, (boxH - usedH) / 2);
+  const maxShow = cols * Math.max(1, Math.floor((boxH - 8) / (dh + gap)));
+  const startIdx = Math.max(0, tiles.length - maxShow);
+  for (let i = startIdx; i < tiles.length; i++) {
+    const idx = i - startIdx;
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = boxX + 6 + col * (dw + gap);
+    const y = startY + row * (dh + gap);
+    const latest = i === tiles.length - 1;
+    if (latest) {
+      fillRound(x - 1, y - 1, dw + 2, dh + 2, 3, "rgba(232,184,75,.35)");
+    }
+    T.drawFace(ctx, tiles[i].t, x, y, dw, dh, {});
+  }
+}
+
+/** 副露：限定在 box 内，组内横排、组间自动换行（多行），绝不画出区域 */
+function drawMelds(melds, box) {
+  if (!melds || !melds.length || !box) return { rows: 0, h: 0 };
+  const maxW = Math.max(8, box.w);
+  const maxH = Math.max(8, box.h);
+  const groups = [];
+  for (let i = 0; i < melds.length; i++) {
+    const show = visibleMeldTiles(melds[i]);
+    if (show && show.length) groups.push(show);
+  }
+  if (!groups.length) return { rows: 0, h: 0 };
+
+  let mw = Math.min(L.meldW, Math.max(11, Math.floor(maxW / 4.2)));
+  let mh = Math.round(mw * (27 / 19));
+  const groupGap = 5;
+  const rowGap = 3;
+  const tileOverlap = 0.82;
+
+  function groupWidth(n, tw) {
+    return tw * tileOverlap * (n - 1) + tw;
+  }
+
+  // 估算：若按默认尺寸放不下，整体缩小以尽量多行装入
+  for (let guard = 0; guard < 6; guard++) {
+    let rows = 1;
+    let rowW = 0;
+    let ok = true;
+    for (let g = 0; g < groups.length; g++) {
+      const gw = groupWidth(groups[g].length, mw);
+      if (gw > maxW) {
+        ok = false;
+        break;
+      }
+      const need = (rowW > 0 ? groupGap : 0) + gw;
+      if (rowW > 0 && rowW + need > maxW) {
+        rows += 1;
+        rowW = gw;
+      } else {
+        rowW += need;
+      }
+    }
+    const totalH = rows * mh + (rows - 1) * rowGap;
+    if (ok && totalH <= maxH) break;
+    mw = Math.max(9, Math.floor(mw * 0.88));
+    mh = Math.round(mw * (27 / 19));
+  }
+
+  let x = box.x;
+  let y = box.y;
+  let rowW = 0;
+  let rows = 1;
+  for (let g = 0; g < groups.length; g++) {
+    const tiles = groups[g];
+    let gw = groupWidth(tiles.length, mw);
+    // 单组仍宽于盒子时再压一次
+    let drawW = mw;
+    let drawH = mh;
+    let step = mw * tileOverlap;
+    if (gw > maxW) {
+      const sc = maxW / gw;
+      drawW = mw * sc;
+      drawH = mh * sc;
+      step = drawW * tileOverlap;
+      gw = maxW;
+    }
+    if (rowW > 0 && rowW + groupGap + gw > maxW) {
+      x = box.x;
+      y += mh + rowGap;
+      rowW = 0;
+      rows += 1;
+      if (y + drawH > box.y + maxH + 0.5) break;
+    }
+    if (y + drawH > box.y + maxH + 0.5) break;
+
+    for (let j = 0; j < tiles.length; j++) {
+      const tx = x + j * step;
+      if (tx + drawW > box.x + maxW + 0.5) break;
+      T.drawFace(ctx, tiles[j], tx, y, drawW, drawH, {});
+    }
+    x += gw + groupGap;
+    rowW += (rowW > 0 ? groupGap : 0) + gw;
+  }
+  const usedH = Math.min(maxH, rows * mh + (rows - 1) * rowGap);
+  return { rows, h: usedH };
+}
+
+function drawSeatHandTiles(g, abs, relSeat, area, horizontal) {
+  const showdown = getShowdownHand(g, abs);
+  const aw = showdown ? Math.max(L.aiW + 4, 16) : L.aiW;
+  const ah = showdown ? Math.round(aw * (27 / 19)) : L.aiH;
+  if (showdown) {
+    let hs = showdown.slice();
+    let winTile = null;
+    if (g.winner === abs && g.winType !== "draw" && g.winningTile) {
+      const wx = hs.indexOf(g.winningTile);
+      if (wx >= 0) {
+        winTile = g.winningTile;
+        hs.splice(wx, 1);
+      }
+    }
+    if (horizontal) {
+      const total = hs.length * (aw + 2) + (winTile ? aw + 10 : 0);
+      let x = area.x + (area.w - total) / 2;
+      const y = area.y + Math.max(0, Math.min(4, area.h - ah));
+      if (y + ah <= area.y + area.h + 0.5) {
+        for (let i = 0; i < hs.length; i++) {
+          T.drawFace(ctx, hs[i], x, y, aw, ah, {});
+          x += aw + 2;
+        }
+        if (winTile) {
+          x += 6;
+          ctx.fillStyle = "#e8b84b";
+          ctx.font = "10px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("胡", x + aw / 2, y - 6);
+          T.drawFace(ctx, winTile, x, y, aw, ah, { lz: true });
+        }
+      }
+    } else {
+      let y = area.y + Math.min(36, Math.max(8, area.h * 0.08));
+      const x = area.x + (area.w - ah) / 2;
+      const step = aw + 2;
+      const maxY = area.y + area.h - aw;
+      for (let i = 0; i < hs.length; i++) {
+        if (y > maxY) break;
+        T.drawFace(ctx, hs[i], x, y, ah, aw, {});
+        y += step;
+      }
+      if (winTile && y <= maxY) {
+        y += 6;
+        if (y <= maxY) T.drawFace(ctx, winTile, x, y, ah, aw, { lz: true });
+      }
+    }
+    return;
+  }
+  const cnt = handCountOf(g, abs);
+  if (horizontal) {
+    const total = Math.min(cnt, 14) * (aw + 2);
+    let x = area.x + (area.w - total) / 2;
+    const y = area.y + Math.max(0, Math.min(4, area.h - ah));
+    if (y + ah <= area.y + area.h + 0.5) {
+      for (let i = 0; i < Math.min(cnt, 14); i++) {
+        T.drawBack(ctx, x, y, aw, ah, 0);
+        x += aw + 2;
+      }
+    }
+  } else {
+    let y = area.y + 40;
+    const x = area.x + (area.w - ah) / 2;
+    const step = aw + 2;
+    const maxY = area.y + area.h - aw;
+    const maxCnt = Math.max(0, Math.min(cnt, 14, Math.floor((maxY - y) / step) + 1));
+    for (let i = 0; i < maxCnt; i++) {
+      T.drawBack(ctx, x, y, ah, aw, 0);
+      y += step;
+    }
+  }
+}
+
+function drawAiHands(g) {
+  const top = L.areas.top;
+  const right = L.areas.right;
+  const left = L.areas.left;
+  const absT = mapAbs(2);
+  const absR = mapAbs(1);
+  const absL = mapAbs(3);
+
+  // 对家：标签下多行副露，手牌落在副露下方，互不越界
+  const topMeld = drawMelds((g.melds && g.melds[absT]) || [], {
+    x: top.x + 8,
+    y: top.y + 28,
+    w: top.w - 16,
+    h: Math.max(L.meldH, Math.min(L.meldH * 3 + 10, top.h - 40))
+  });
+  const topHandY = top.y + 28 + (topMeld.h || 0) + (topMeld.h ? 4 : 0);
+  drawSeatHandTiles(g, absT, 2, {
+    x: top.x,
+    y: topHandY,
+    w: top.w,
+    h: Math.max(20, top.y + top.h - topHandY)
+  }, true);
+  drawPlayerLabel(playerCaption(g, 2), top.x + top.w / 2, top.y + 14, g.phase === "playing" && rel(g.current) === 2, "center");
+
+  // 右家：侧栏下半多行副露；手牌区高度让出副露，互不越界
+  const sideMeldH = Math.max(L.meldH * 2 + 8, Math.min(right.h * 0.42, right.h - 50));
+  const rightHandArea = { x: right.x, y: right.y, w: right.w, h: Math.max(48, right.h - sideMeldH - 10) };
+  drawSeatHandTiles(g, absR, 1, rightHandArea, false);
+  drawMelds((g.melds && g.melds[absR]) || [], {
+    x: right.x + 4,
+    y: right.y + right.h - sideMeldH - 6,
+    w: right.w - 8,
+    h: sideMeldH
+  });
+  drawPlayerLabel(playerCaption(g, 1), right.x + right.w - 6, right.y + 22, g.phase === "playing" && rel(g.current) === 1, "right");
+
+  // 左家
+  const leftHandArea = { x: left.x, y: left.y, w: left.w, h: Math.max(48, left.h - sideMeldH - 10) };
+  drawSeatHandTiles(g, absL, 3, leftHandArea, false);
+  drawMelds((g.melds && g.melds[absL]) || [], {
+    x: left.x + 4,
+    y: left.y + left.h - sideMeldH - 6,
+    w: left.w - 8,
+    h: sideMeldH
+  });
+  drawPlayerLabel(playerCaption(g, 3), left.x + 6, left.y + 22, g.phase === "playing" && rel(g.current) === 3, "left");
+}
+
+function drawSelfHand(g, btns) {
+  const bottom = L.areas.bottom;
+  drawPlayerLabel(playerCaption(g, 0), bottom.x + bottom.w / 2, bottom.y + 14, g.phase === "playing" && rel(g.current) === 0, "center");
+
+  let hand = Array.isArray(g.hand) ? g.hand.slice() : [];
+  let winTile = null;
+  if (g.phase === "ended" && g.winner === state.seat && g.winType !== "draw" && g.winningTile) {
+    const wx = hand.lastIndexOf(g.winningTile);
+    if (wx >= 0) {
+      winTile = g.winningTile;
+      hand.splice(wx, 1);
+    }
+  }
+  const n = hand.length + (winTile ? 1 : 0);
+  const tw = Math.min(L.handTileW, Math.floor((bottom.w - 20) / Math.max(n, 1)));
+  const th = Math.round(tw * (27 / 19));
+  const totalW = n * tw + (winTile ? 8 : 0);
+  let hx = bottom.x + (bottom.w - totalW) / 2;
+  const hy = bottom.y + bottom.h - th - 8;
+
+  // 自家副露：标签下、手牌上，限定宽度内多行
+  const selfMelds = (g.melds && g.melds[mapAbs(0)]) || [];
+  const meldTop = bottom.y + 26;
+  const meldBottom = Math.max(meldTop + L.meldH, hy - 6);
+  drawMelds(selfMelds, {
+    x: bottom.x + 8,
+    y: meldTop,
+    w: bottom.w - 16,
+    h: Math.max(8, meldBottom - meldTop)
+  });
+
+  for (let i = 0; i < hand.length; i++) {
+    const selected = state.se === i;
+    const isNew = state.newDrawIdx === i && g.phase === "playing";
+    const y = hy - (selected ? 14 : 0);
+    T.drawFace(ctx, hand[i], hx, y, tw - 2, th, { selected, lz: isNew });
+    addBtn(btns, "tile:" + i, "", hx, y, tw - 2, th, true);
+    hx += tw;
+  }
+  if (winTile) {
+    hx += 8;
+    ctx.fillStyle = "#e8b84b";
+    ctx.font = "11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("胡牌", hx + (tw - 2) / 2, hy - 8);
+    T.drawFace(ctx, winTile, hx, hy, tw - 2, th, { lz: true });
+  }
+}
+
+function paintActionBar() {
+  const a = L.areas.actions;
+  const bar = ctx.createLinearGradient(0, a.y, 0, a.y + a.h);
+  bar.addColorStop(0, "rgba(16,28,20,.94)");
+  bar.addColorStop(1, "rgba(5,12,8,.98)");
+  ctx.fillStyle = bar;
+  ctx.fillRect(a.x, a.y, a.w, a.h);
+  ctx.strokeStyle = "rgba(232,184,75,.22)";
+  ctx.beginPath();
+  ctx.moveTo(0, a.y + 0.5);
+  ctx.lineTo(W, a.y + 0.5);
+  ctx.stroke();
+  // 微弱分区线：左操作 / 中主按钮 / 右工具
+  ctx.strokeStyle = "rgba(255,255,255,.05)";
+  ctx.beginPath();
+  ctx.moveTo(W * 0.28, a.y + 10);
+  ctx.lineTo(W * 0.28, a.y + a.h - 10);
+  ctx.moveTo(W * 0.72, a.y + 10);
+  ctx.lineTo(W * 0.72, a.y + a.h - 10);
+  ctx.stroke();
+}
+
+function drawActions(g, btns) {
+  paintActionBar();
+  const a = L.areas.actions;
+  const hold = !!state.openingHold;
+  const acts = hold || Dice.lock ? [] : ((g && g.availableActions) || []);
+  const can = (k) => acts.indexOf(k) >= 0;
+  const lobbyReady = !hold && !!(g && g.phase === "lobby" && state.roomId);
+  const bh = Math.min(44, a.h - 12);
+  const by = a.y + (a.h - bh) / 2;
+  const bw = Math.max(56, Math.min(70, Math.round(W / 11)));
+  const gap = 8;
+  let x = 14;
+
+  // 左：胡碰杠过
+  const leftActs = [
+    ["hu", "胡", can("hu"), "danger"],
+    ["peng", "碰", can("peng"), "warn"],
+    ["gang", "杠", can("gang"), "gang"],
+    ["pass", "过", can("pass"), "mute"]
+  ];
+  for (let i = 0; i < leftActs.length; i++) {
+    const d = leftActs[i];
+    if (!d[2]) continue;
+    addBtn(btns, d[0], d[1], x, by, bw, bh, true, d[3]);
+    draw3DButton(btns[btns.length - 1]);
+    x += bw + gap;
+  }
+
+  // 中：开局（大厅）或出牌（对局）——与房间/余牌同一底栏
+  if (lobbyReady) {
+    const dw = Math.max(120, bw + 36);
+    const dx = (W - dw) / 2;
+    addBtn(btns, "start", "开 局", dx, by, dw, bh, true, "warn");
+    draw3DButton(btns[btns.length - 1]);
+  } else if (can("discard")) {
+    const dw = Math.max(110, bw + 28);
+    const dx = (W - dw) / 2;
+    addBtn(btns, "discard", "出 牌", dx, by, dw, bh, true, "primary");
+    draw3DButton(btns[btns.length - 1]);
+  }
+
+  // 右：房间 + 余牌
+  const sideW = Math.max(62, bw);
+  addBtn(btns, "lobby", "房间", W - sideW * 2 - gap - 14, by, sideW, bh, true, "ghost");
+  draw3DButton(btns[btns.length - 1]);
+  addBtn(btns, "hint", "余牌", W - sideW - 14, by, sideW, bh, true, "ghost");
+  draw3DButton(btns[btns.length - 1]);
+}
+
+
+function drawHintModal(g, btns) {
+  if (!state.showHint || !g) return;
+  const data = buildHintRows(g);
+  ctx.fillStyle = "rgba(0,0,0,.62)";
+  ctx.fillRect(0, 0, W, H);
+  const pw = Math.min(520, W - 24);
+  const ph = Math.min(H - 24, 360);
+  const px = (W - pw) / 2;
+  const py = (H - ph) / 2;
+  fillRound(px + 3, py + 5, pw, ph, 16, "rgba(0,0,0,.35)");
+  fillRound(px, py, pw, ph, 16, "rgba(16,34,24,.97)", "rgba(232,184,75,.42)", 1.5);
+  ctx.fillStyle = "#ffe7a8";
+  ctx.font = "bold 20px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("牌剩余量", px + pw / 2, py + 26);
+  ctx.fillStyle = "#8fc9a8";
+  ctx.font = "11px sans-serif";
+  ctx.fillText("手牌 / 弃牌 / 明牌 / 牌尾已扣除 · 上滑可滚动", px + pw / 2, py + 46);
+  addBtn(btns, "closeHint", "关闭", px + pw - 70, py + 10, 56, 28, true, "ghost");
+  draw3DButton(btns[btns.length - 1]);
+
+  const gridX = px + 14;
+  const gridY = py + 58;
+  const gridW = pw - 28;
+  const gridH = ph - 70 - (data.dead.length ? 70 : 0);
+  const cellW = 56;
+  const cellH = 78;
+  const cols = Math.max(4, Math.floor(gridW / cellW));
+  const maxScroll = Math.max(0, Math.ceil(data.rows.length / cols) * cellH - gridH);
+  if (state.hintScroll > maxScroll) state.hintScroll = maxScroll;
+  if (state.hintScroll < 0) state.hintScroll = 0;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(gridX, gridY, gridW, gridH);
+  ctx.clip();
+  for (let i = 0; i < data.rows.length; i++) {
+    const r = data.rows[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = gridX + col * cellW + 4;
+    const y = gridY + row * cellH - state.hintScroll;
+    if (y + cellH < gridY || y > gridY + gridH) continue;
+    T.drawFace(ctx, r.tile, x + 8, y, 28, 38, { lz: r.lz });
+    ctx.fillStyle = "#f0e0c0";
+    ctx.font = "11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(dp(r.tile), x + 22, y + 48);
+    ctx.fillStyle = "#ffd27a";
+    ctx.fillText("余" + r.left, x + 22, y + 62);
+  }
+  ctx.restore();
+
+  if (data.dead.length) {
+    const dy = py + ph - 62;
+    ctx.fillStyle = "#e8b84b";
+    ctx.font = "12px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("牌尾翻出区（" + data.dead.length + "）", gridX, dy);
+    let dx = gridX;
+    for (let i = 0; i < Math.min(data.dead.length, 12); i++) {
+      T.drawFace(ctx, data.dead[i], dx, dy + 8, 22, 30, { lz: g.laizi && data.dead[i] === g.laizi });
+      dx += 24;
+    }
+  }
+  // scroll hit area
+  addBtn(btns, "hintPanel", "", gridX, gridY, gridW, gridH, true);
+}
+
+function drawEndOverlay(g, btns) {
+  if (!g || g.phase !== "ended") return;
+  if (state.endModalDismissed) {
+    addBtn(btns, "start", "再来一局", W / 2 - 70, H - L.actH - 56, 140, 40, true, "primary");
+    draw3DButton(btns[btns.length - 1]);
+    return;
+  }
+  ctx.fillStyle = "rgba(0,0,0,.62)";
+  ctx.fillRect(0, 0, W, H);
+  const ew = 360, eh = 268;
+  const ex = W / 2 - ew / 2, ey = H / 2 - eh / 2;
+  fillRound(ex + 3, ey + 5, ew, eh, 18, "rgba(0,0,0,.35)");
+  const eg = ctx.createLinearGradient(ex, ey, ex, ey + eh);
+  eg.addColorStop(0, "#244a32");
+  eg.addColorStop(1, "#102418");
+  fillRound(ex, ey, ew, eh, 18, eg, "rgba(232,184,75,.5)", 1.5);
+  ctx.fillStyle = "#ffe7a8";
+  ctx.font = "bold 26px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  let title = "本局结束";
+  if (g.winType === "draw") title = "流局";
+  else if (g.winner === state.seat) title = "你胡了";
+  else if (g.players && g.players[g.winner]) title = g.players[g.winner].name + " 胡了";
+  ctx.fillText(title, W / 2, ey + 48);
+  ctx.font = "14px sans-serif";
+  ctx.fillStyle = "#d2c4a4";
+  let sub = g.gangFlower ? "杠上开花" : (g.winType === "self" ? "自摸" : (g.winType === "draw" ? "牌墙摸完" : "点炮"));
+  ctx.fillText(sub, W / 2, ey + 78);
+  if (g.winningTile && g.winType !== "draw") {
+    T.drawFace(ctx, g.winningTile, W / 2 - 16, ey + 96, 32, 44, { lz: true });
+  }
+  if (Array.isArray(g.chipDeltaThisRound)) {
+    const parts = [];
+    for (let i = 0; i < 4; i++) {
+      const p = g.players && g.players[i];
+      if (!p) continue;
+      parts.push((p.name || ("座位" + (i + 1))) + " " + fmtChipDelta(g.chipDeltaThisRound[i]));
+    }
+    ctx.fillStyle = "#ffd27a";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(parts.join(" · "), W / 2, ey + 160);
+  }
+  addBtn(btns, "start", "再来一局", W / 2 - 72, ey + 180, 144, 42, true, "primary");
+  draw3DButton(btns[btns.length - 1]);
+  addBtn(btns, "closeEnd", "关闭看摊牌", W / 2 - 64, ey + 230, 128, 30, true, "ghost");
+  draw3DButton(btns[btns.length - 1]);
+}
+
+function drawRoomPanel(btns, asOverlay) {
+  if (asOverlay) {
+    ctx.fillStyle = "rgba(0,0,0,.62)";
+    ctx.fillRect(0, 0, W, H);
+    addBtn(btns, "closeRoom", "", 0, 0, W, H, true);
+  }
+  const pw = Math.min(440, W - 36);
+  const ph = Math.min(396, H - 24);
+  const px = (W - pw) / 2;
+  const py = (H - ph) / 2;
+  // card depth
+  fillRound(px + 3, py + 5, pw, ph, 18, "rgba(0,0,0,.35)");
+  const card = ctx.createLinearGradient(px, py, px, py + ph);
+  card.addColorStop(0, "#1c3f2a");
+  card.addColorStop(0.55, "#123224");
+  card.addColorStop(1, "#0c2418");
+  fillRound(px, py, pw, ph, 18, card, "rgba(232,184,75,.42)", 1.5);
+  fillRound(px + 8, py + 8, pw - 16, ph - 16, 14, null, "rgba(255,255,255,.06)", 1);
+  addBtn(btns, "roomPanel", "", px, py, pw, ph, true);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffe7a8";
+  ctx.font = "bold 24px sans-serif";
+  ctx.fillText("阜阳麻将", px + pw / 2, py + 28);
+  ctx.fillStyle = "rgba(232,184,75,.9)";
+  ctx.font = "12px sans-serif";
+  ctx.fillText("房间准备", px + pw / 2, py + 50);
+  ctx.fillStyle = "#8fc9a8";
+  ctx.font = "11px sans-serif";
+  ctx.fillText("创建或加入后，可与网页版进入同一房间联机", px + pw / 2, py + 68);
+
+  function field(label, value, x, y, w, h, id) {
+    fillRound(x, y, w, h, 10, "rgba(0,0,0,.32)", "rgba(232,184,75,.18)", 1);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#8fc9a8";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(label, x + 12, y + 14);
+    ctx.fillStyle = "#f7ecd4";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(value || "点击输入", x + 12, y + 36);
+    addBtn(btns, id, "", x, y, w, h, true);
+  }
+
+  const fw = pw - 48;
+  field("昵称", state.name, px + 24, py + 86, fw, 50, "editName");
+  field("房间号", state.roomInput, px + 24, py + 146, fw, 50, "editRoom");
+
+  const half = (fw - 10) / 2;
+  addBtn(btns, "toggleAi", state.aiFill ? "AI补位：开" : "AI补位：关", px + 24, py + 208, half, 42, true, state.aiFill ? "primary" : "mute");
+  draw3DButton(btns[btns.length - 1]);
+  addBtn(btns, "toggleVoice", Voice.enabled ? "语音播报：开" : "语音播报：关", px + 24 + half + 10, py + 208, half, 42, true, Voice.enabled ? "primary" : "mute");
+  draw3DButton(btns[btns.length - 1]);
+
+  const bw = Math.min(88, (fw - 24) / 4);
+  const gap = 8;
+  const total = bw * 4 + gap * 3;
+  let bx = px + (pw - total) / 2;
+  const by = py + 266;
+  const defs = [
+    ["create", "创建", "primary"],
+    ["join", "加入", "primary"],
+    ["start", "开局", "warn"],
+    ["copy", "复制房号", "ghost"]
+  ];
+  for (let i = 0; i < defs.length; i++) {
+    addBtn(btns, defs[i][0], defs[i][1], bx, by, bw, 40, true, defs[i][2]);
+    draw3DButton(btns[btns.length - 1]);
+    bx += bw + gap;
+  }
+
+  addBtn(btns, "closeRoom", state.game ? "关闭" : "进入牌桌", px + (pw - 128) / 2, py + ph - 56, 128, 36, true, "ghost");
+  draw3DButton(btns[btns.length - 1]);
+
+  ctx.fillStyle = "#7fbf9a";
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(state.conn + (state.roomId ? ("  ·  房间 " + state.roomId) : ""), px + pw / 2, py + ph - 16);
+}
+
+/** 续局确认弹窗：与房间准备面板分离 */
+function drawResumeModal(btns) {
+  if (!state.showResumeModal || !state.pendingSession) return;
+  const room = String(state.pendingSession.roomId || "");
+  ctx.fillStyle = "rgba(0,0,0,.66)";
+  ctx.fillRect(0, 0, W, H);
+  // 遮罩不响应穿透到下层房间面板
+  addBtn(btns, "resumeBackdrop", "", 0, 0, W, H, true);
+
+  const pw = Math.min(360, W - 48);
+  const ph = 220;
+  const px = (W - pw) / 2;
+  const py = (H - ph) / 2;
+  fillRound(px + 3, py + 5, pw, ph, 18, "rgba(0,0,0,.4)");
+  const card = ctx.createLinearGradient(px, py, px, py + ph);
+  card.addColorStop(0, "#2a4f36");
+  card.addColorStop(1, "#12281c");
+  fillRound(px, py, pw, ph, 18, card, "rgba(232,184,75,.55)", 1.6);
+  addBtn(btns, "resumePanel", "", px, py, pw, ph, true);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffe7a8";
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText("继续上次对局？", px + pw / 2, py + 40);
+  ctx.fillStyle = "#d8c8a8";
+  ctx.font = "13px sans-serif";
+  ctx.fillText("检测到未结束的房间", px + pw / 2, py + 72);
+  fillRound(px + 36, py + 92, pw - 72, 36, 10, "rgba(0,0,0,.28)", "rgba(232,184,75,.3)", 1);
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText(room || "--", px + pw / 2, py + 110);
+
+  const bw = (pw - 56) / 2;
+  addBtn(btns, "continueSession", "继续上局", px + 20, py + ph - 58, bw, 40, true, "warn");
+  draw3DButton(btns[btns.length - 1]);
+  addBtn(btns, "discardSession", "离开上次", px + 20 + bw + 16, py + ph - 58, bw, 40, true, "mute");
+  draw3DButton(btns[btns.length - 1]);
+}
+
+function drawLobby() {
+  const btns = [];
+  drawBackground();
+  // soft brand glow behind panel
+  const glow = ctx.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.5, Math.max(W, H) * 0.35);
+  glow.addColorStop(0, "rgba(232,184,75,.12)");
+  glow.addColorStop(1, "rgba(232,184,75,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+  // 续局弹窗打开时，底层只保留氛围，不画拥挤的房间面板
+  if (state.showResumeModal) {
+    ctx.fillStyle = "#ffe7a8";
+    ctx.font = "bold 28px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("阜阳麻将", W / 2, H * 0.28);
+    drawResumeModal(btns);
+  } else {
+    drawRoomPanel(btns, false);
+  }
+  state.buttons = btns;
+}
+
+function drawTable() {
+  const raw = state.game;
+  const g = viewGame(raw);
+  const btns = [];
+  drawBackground();
+  drawTableFrame();
+  drawTopbar(g);
+  if (!g) {
+    state.buttons = btns;
+    return;
+  }
+  if (!Dice.lock) {
+    drawAiHands(g);
+    drawDiscardPool(g);
+    drawSelfHand(g, btns);
+  }
+  // 掷骰仪式中不在桌面再画提示文案；底栏在非 lock 时统一绘制
+  if (!Dice.lock) drawActions(g, btns);
+  drawEndOverlay(raw, btns);
+  drawHintModal(raw, btns);
+  if (state.showRoom && !Dice.lock && !state.showResumeModal) drawRoomPanel(btns, true);
+  if (state.showResumeModal) drawResumeModal(btns);
+  Dice.draw(ctx, W, H);
+  state.buttons = btns;
+}
+
+function drawToast() {
+  if (!state.toast || Date.now() >= state.toastUntil) return;
+  ctx.font = "14px sans-serif";
+  const textW = ctx.measureText(state.toast).width;
+  const tw = Math.min(W - 40, Math.max(160, textW + 36));
+  const tx = (W - tw) / 2;
+  const ty = Math.max(L.topbarH + 6, 10);
+  fillRound(tx + 1, ty + 2, tw, 34, 17, "rgba(0,0,0,.28)");
+  fillRound(tx, ty, tw, 34, 17, "rgba(12,24,16,.88)", "rgba(232,184,75,.35)", 1);
+  ctx.fillStyle = "#fff6e0";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(state.toast, W / 2, ty + 17);
+}
+
+function render() {
+  if (Dice.lock) updateTurnInfo(state.game);
+  if (!state.game) drawLobby();
+  else drawTable();
+  drawToast();
+}
+
+function openKeyboard(field) {
+  state.editing = field;
+  const def = field === "name" ? state.name : state.roomInput;
+  wx.showKeyboard({
+    defaultValue: def || "",
+    maxLength: field === "name" ? 12 : 8,
+    multiple: false,
+    confirmHold: false,
+    confirmType: "done"
+  });
+}
+
+wx.onKeyboardInput((res) => {
+  const v = (res && res.value) || "";
+  if (state.editing === "name") state.name = v.slice(0, 12);
+  if (state.editing === "room") state.roomInput = v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+});
+wx.onKeyboardConfirm(() => { wx.hideKeyboard(); state.editing = null; });
+wx.onKeyboardComplete(() => { state.editing = null; });
+
+function onAction(id) {
+  if (id === "editName") return openKeyboard("name");
+  if (id === "editRoom") return openKeyboard("room");
+  if (id === "toggleAi") { state.aiFill = !state.aiFill; return; }
+  if (id === "toggleVoice") {
+    Voice.setEnabled(!Voice.enabled);
+    toast(Voice.enabled ? "语音播报已开" : "语音播报已关");
+    return;
+  }
+  if (id === "copy") {
+    const r = state.roomId || state.roomInput;
+    if (!r) return toast("暂无房间号");
+    if (wx.setClipboardData) {
+      wx.setClipboardData({ data: String(r), success: () => toast("已复制 " + r) });
+    } else toast(String(r));
+    return;
+  }
+  if (id === "continueSession") {
+    continuePendingSession();
+    return;
+  }
+  if (id === "discardSession") {
+    discardPendingSession();
+    return;
+  }
+  if (id === "resumeBackdrop" || id === "resumePanel") return;
+  if (id === "create") {
+    // 创建前清旧局，保留昵称；房间号由服务端回填
+    resetToLobby({ clearRoomInput: true, clearSession: true });
+    net.send("createRoom", Object.assign({ name: state.name || "玩家" }, aiConfig()));
+    return;
+  }
+  if (id === "join") {
+    const room = (state.roomInput || "").toUpperCase().trim();
+    if (!room) return toast("请先填写房间号");
+    resetToLobby({ clearRoomInput: false, clearSession: true });
+    state.roomInput = room;
+    net.send("joinRoom", { name: state.name || "玩家", roomId: room });
+    return;
+  }
+  if (id === "start") {
+    state.showRoom = false;
+    net.send("startGame", aiConfig());
+    return;
+  }
+  if (id === "lobby") {
+    state.showRoom = true;
+    state.showHint = false;
+    return;
+  }
+  if (id === "closeRoom") {
+    state.showRoom = false;
+    if (!state.game) {
+      if (!state.roomId) toast("请先创建或加入房间");
+      else toast("正在进入房间…");
+    }
+    return;
+  }
+  if (id === "roomPanel") return;
+  if (id === "hint") { state.showHint = true; state.showRoom = false; state.hintScroll = 0; return; }
+  if (id === "closeHint") { state.showHint = false; return; }
+  if (id === "hintPanel") return;
+  if (id === "closeEnd") { state.endModalDismissed = true; return; }
+  if (id.indexOf("tile:") === 0) {
+    const idx = parseInt(id.slice(5), 10);
+    state.se = state.se === idx ? -1 : idx;
+    return;
+  }
+  if (id === "discard") {
+    if (state.se < 0) return toast("请先选一张牌");
+    const acts = (state.game && state.game.availableActions) || [];
+    if (acts.indexOf("discard") < 0) return toast("当前不能出牌");
+    net.send("actionDiscard", { index: state.se });
+    state.se = -1;
+    return;
+  }
+  if (id === "hu") return net.send("actionHu", {});
+  if (id === "peng") return net.send("actionPeng", {});
+  if (id === "pass") return net.send("actionPass", {});
+  if (id === "gang") {
+    if (state.se >= 0) return net.send("actionGang", { index: state.se });
+    return net.send("actionGang", {});
+  }
+}
+
+function touchXY(t) {
+  return {
+    x: t.clientX != null ? t.clientX : t.x,
+    y: t.clientY != null ? t.clientY : t.y
+  };
+}
+
+wx.onTouchStart((e) => {
+  Voice.unlock();
+  const t = e.touches && e.touches[0];
+  if (!t) return;
+  const p = touchXY(t);
+  state.swipe = { x: p.x, y: p.y, maxDy: 0, id: null };
+  const b = hitButtons(p.x, p.y);
+  if (b && b.id && b.id.indexOf("tile:") === 0) {
+    state.swipe.id = b.id;
+    onAction(b.id);
+    return;
+  }
+  if (b && b.enabled !== false) onAction(b.id);
+});
+
+wx.onTouchMove((e) => {
+  const t = e.touches && e.touches[0];
+  if (!t || !state.swipe) return;
+  const p = touchXY(t);
+  const dy = state.swipe.y - p.y;
+  if (dy > state.swipe.maxDy) state.swipe.maxDy = dy;
+  if (state.showHint && state.swipe) {
+    const b = hitButtons(state.swipe.x, state.swipe.y);
+    if (b && b.id === "hintPanel") {
+      const last = state._lastHintY != null ? state._lastHintY : p.y;
+      state.hintScroll += (last - p.y);
+      state._lastHintY = p.y;
+    }
+  }
+});
+
+wx.onTouchEnd((e) => {
+  state._lastHintY = null;
+  const s = state.swipe;
+  state.swipe = null;
+  if (!s || !s.id || s.id.indexOf("tile:") !== 0) return;
+  // 上滑出牌（对齐网页）
+  if (s.maxDy >= 42) {
+    const idx = parseInt(s.id.slice(5), 10);
+    state.se = idx;
+    onAction("discard");
+  }
+});
+
+wx.onHide(() => {
+  // 对局中切到后台：回来时允许静默重连（熄屏恢复）
+  if (state.roomId != null && state.reconnectToken) {
+    state.allowSilentReconnect = true;
+  }
+});
+
+wx.onShow(() => {
+  resizeCanvas();
+  if (!net.connected) net.connect(true);
+  else if (
+    state.allowSilentReconnect &&
+    state.roomId != null &&
+    state.seat != null &&
+    state.reconnectToken
+  ) {
+    net.send("reconnect", {
+      roomId: state.roomId,
+      seat: state.seat,
+      token: state.reconnectToken,
+      name: state.name || "玩家"
+    });
+  }
+});
+
+if (wx.onWindowResize) {
+  wx.onWindowResize(() => resizeCanvas());
+}
+
+function loop() {
+  render();
+  requestAnimationFrame(loop);
+}
+
+T.load((err) => { if (err) toast("牌面加载失败，将显示文字"); });
+restore();
+net.connect(true);
+loop();
