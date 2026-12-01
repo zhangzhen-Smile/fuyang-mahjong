@@ -495,6 +495,13 @@ body{
 .tile-item .n{font-size:14px;font-weight:700;line-height:1.2}
 .tile-item .c{margin-top:4px;font-size:12px;color:#ffd27a}
 .tile-item.lz{border-color:#e8b84b;box-shadow:0 0 12px rgba(232,184,75,.35)}
+.tile-item.dead-zone{grid-column:1/-1;text-align:left;padding:10px 12px}
+.tile-item.dead-zone .n{margin-bottom:4px}
+.tile-dead-faces{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-start;margin-top:8px}
+.tile-dead-faces .t{
+  width:28px;height:40px;margin:0;pointer-events:none;flex:0 0 auto;
+  opacity:.9;filter:grayscale(.1);transform:none;
+}
 #toast{
   position:fixed;top:64px;left:50%;transform:translateX(-50%) translateY(-10px);
   background:linear-gradient(180deg,rgba(30,24,14,.94),rgba(10,16,12,.92));color:#f0e0c0;
@@ -989,7 +996,62 @@ function renderDiscards(){var c=el("dp");if(!c)return;if(!N.state)return;var tot
 function renderModal(){if(!N.state)return;var m=el("modal"),mw=el("m-win-wrap");if(mw){mw.classList.remove("on");mw.innerHTML=""}if(N.state.phase!=="ended"){if(m)m.classList.remove("s");return}var t=el("m-t"),s=el("m-s"),d=el("m-d");if(N.state.winType==="draw"){t.textContent="🤝 流局";s.textContent="牌墙摸完";d.textContent="平局"}else if(N.state.winner===N.seat){t.textContent="🎉 你胡了";s.textContent=N.state.gangFlower?"杠上开花":(N.state.winType==="self"?"自摸":"点炮胡");d.textContent="恭喜获胜"}else{t.textContent="😅 "+(N.state.players[N.state.winner]?N.state.players[N.state.winner].name:"他人")+" 胡了";s.textContent=N.state.gangFlower?"杠上开花":(N.state.winType==="self"?"自摸":"点炮");d.textContent="再接再厉"}if(N.state.winType!=="draw"&&N.state.winningTile)d.textContent+=" · 胡牌："+dp(N.state.winningTile);if(N.state.players){var deltas=N.state.chipDeltaThisRound,pc=[];for(var ci=0;ci<4;ci++){var pp=N.state.players[ci];if(!pp)continue;if(Array.isArray(deltas)&&deltas.length>ci){var di=Number(deltas[ci]);if(Number.isFinite(di))pc.push(pp.name+" "+fmtChipDelta(di))}}if(pc.length)d.textContent+=" · 本局输赢："+pc.join("，")}if(mw&&N.state.winType!=="draw"&&N.state.winningTile){mw.classList.add("on");var lb=document.createElement("div");lb.className="m-win-lab";lb.textContent="胡牌";mw.appendChild(lb);var dv=document.createElement("div");dv.className="t win-edge mwt";fillTileFace(dv,N.state.winningTile);mw.appendChild(dv)}if(m){if(N.endModalDismissed)m.classList.remove("s");else m.classList.add("s")}}
 function render(){var handLen=(N.state&&N.state.hand)?N.state.hand.length:-1;renderTop();renderNames();renderHand();renderAICount();renderMelds();renderDiscards();renderModal();showActs(N.state?N.state.availableActions||[]:[]);var nr=el("btn-new-round"),nrf=el("btn-new-round-float"),sm=el("btn-start-mid");if(N.state){var le=(N.state.phase==="lobby"||N.state.phase==="ended");if(nr){nr.style.display=le?"inline-block":"none";nr.disabled=!le}if(nrf){nrf.style.display=(N.state.phase==="ended"&&N.endModalDismissed)?"inline-block":"none";nrf.disabled=!le}if(sm){var showMid=!!N.roomId&&le;sm.classList.toggle("on",showMid);sm.disabled=!showMid;sm.textContent=N.state.phase==="ended"?"再来一局":"开局"}}else if(sm){sm.classList.remove("on")}if(N._needHandFit||handLen!==N._lastHandLen){N._lastHandLen=handLen;N._needHandFit=true;scheduleFitTiles(true)}else{scheduleFitTiles(false)}}
 function allTileTypes(){var a=[],u=["wan","tong","tiao"];for(var s=0;s<3;s++)for(var n=1;n<=9;n++)a.push(u[s]+"_"+n);for(var i=1;i<=7;i++)a.push("h_"+i);return a}
-function renderTileHint(){if(!N.state){toast("暂无牌局数据");return}var types=allTileTypes(),cnt={},i=0;for(i=0;i<types.length;i++)cnt[types[i]]=4;function dec(t){if(cnt[t]===undefined)return;cnt[t]=Math.max(0,cnt[t]-1)}var hand=N.state.hand||[];for(i=0;i<hand.length;i++)dec(hand[i]);for(var p=0;p<4;p++){var ds=(N.state.discards&&N.state.discards[p])||[];for(i=0;i<ds.length;i++)dec(ds[i]);var ms=(N.state.melds&&N.state.melds[p])||[];for(var m=0;m<ms.length;m++){var vt=visibleMeldTiles(ms[m]);for(var j=0;j<vt.length;j++)dec(vt[j])}}var dt=N.state.deadTailTiles||[];for(i=0;i<dt.length;i++)dec(dt[i]);var list=el("tile-list");list.innerHTML="";var any=false;for(i=0;i<types.length;i++){var t=types[i],left=cnt[t];if(left<=0)continue;any=true;var item=document.createElement("div");item.className="tile-item"+(N.state.laizi&&t===N.state.laizi?" lz":"");var face=document.createElement("div");face.className="t tb-top";face.style.margin="0 auto 6px";face.style.pointerEvents="none";fillTileFace(face,t);item.appendChild(face);var nEl=document.createElement("div");nEl.className="n";nEl.textContent=dp(t);item.appendChild(nEl);var cEl=document.createElement("div");cEl.className="c";cEl.textContent="剩余 "+left;item.appendChild(cEl);list.appendChild(item)}var tc=(dt&&dt.length)||Number(N.state.deadTailCount)||0;if(tc>0){var deadItem=document.createElement("div");deadItem.className="tile-item";deadItem.style.gridColumn="1/-1";deadItem.innerHTML='<div class="n">牌尾翻出区</div><div class="c">已从墙移除 '+tc+" 张（含翻出翻牌及其后方），上表已扣除</div>";list.appendChild(deadItem);any=true}if(!any)list.innerHTML='<div style="grid-column:1/-1;color:#c8b898;padding:10px 0">当前可见信息下，已无可见剩余牌</div>';el("tile-modal").classList.add("s")}
+function renderTileHint(){
+  if(!N.state){toast("暂无牌局数据");return}
+  var types=allTileTypes(),cnt={},i=0;
+  for(i=0;i<types.length;i++)cnt[types[i]]=4;
+  function dec(t){if(cnt[t]===undefined)return;cnt[t]=Math.max(0,cnt[t]-1)}
+  var hand=N.state.hand||[];
+  for(i=0;i<hand.length;i++)dec(hand[i]);
+  for(var p=0;p<4;p++){
+    var ds=(N.state.discards&&N.state.discards[p])||[];
+    for(i=0;i<ds.length;i++)dec(ds[i]);
+    var ms=(N.state.melds&&N.state.melds[p])||[];
+    for(var m=0;m<ms.length;m++){
+      var vt=visibleMeldTiles(ms[m]);
+      for(var j=0;j<vt.length;j++)dec(vt[j]);
+    }
+  }
+  var dt=N.state.deadTailTiles||[];
+  for(i=0;i<dt.length;i++)dec(dt[i]);
+  var list=el("tile-list");list.innerHTML="";
+  var any=false;
+  for(i=0;i<types.length;i++){
+    var t=types[i],left=cnt[t];
+    if(left<=0)continue;
+    any=true;
+    var item=document.createElement("div");
+    item.className="tile-item"+(N.state.laizi&&t===N.state.laizi?" lz":"");
+    var face=document.createElement("div");
+    face.className="t tb-top";face.style.margin="0 auto 6px";face.style.pointerEvents="none";
+    fillTileFace(face,t);item.appendChild(face);
+    var nEl=document.createElement("div");nEl.className="n";nEl.textContent=dp(t);item.appendChild(nEl);
+    var cEl=document.createElement("div");cEl.className="c";cEl.textContent="剩余 "+left;item.appendChild(cEl);
+    list.appendChild(item);
+  }
+  if(dt.length>0){
+    var deadItem=document.createElement("div");
+    deadItem.className="tile-item dead-zone";
+    var title=document.createElement("div");title.className="n";title.textContent="牌尾翻出区";
+    deadItem.appendChild(title);
+    var tip=document.createElement("div");tip.className="c";
+    tip.textContent="已从墙移除 "+dt.length+" 张（含翻出翻牌及其后方），上表已扣除";
+    deadItem.appendChild(tip);
+    var faces=document.createElement("div");faces.className="tile-dead-faces";
+    for(i=0;i<dt.length;i++){
+      var cell=document.createElement("div");
+      cell.className="t tb-top";
+      if(N.state.laizi&&dt[i]===N.state.laizi)cell.classList.add("lz");
+      fillTileFace(cell,dt[i]);
+      faces.appendChild(cell);
+    }
+    deadItem.appendChild(faces);
+    list.appendChild(deadItem);
+    any=true;
+  }
+  if(!any)list.innerHTML='<div style="grid-column:1/-1;color:#c8b898;padding:10px 0">当前可见信息下，已无可见剩余牌</div>';
+  el("tile-modal").classList.add("s");
+}
 var G=new function(){this.hi=function(){renderTileHint()};this.thc=function(){el("tile-modal").classList.remove("s")};this.cec=function(){N.endModalDismissed=true;render()};this.op=function(){var m=el("prep-modal");if(m)m.classList.add("s")};this.pc=function(){var m=el("prep-modal");if(m)m.classList.remove("s")};this.oc=function(i){N.se=N.se===i?-1:i;N._handKey=null;updateHandSelection()};this.cr=function(){connect();N.name=el("nick").value||"玩家";send("createRoom",Object.assign({name:N.name},aiConfig()))};this.jr=function(){connect();N.name=el("nick").value||"玩家";send("joinRoom",{name:N.name,roomId:el("room-inp").value})};this.s=function(){if(!N.connected)connect();send("startGame",aiConfig())};this.d=function(){if(N.se<0){toast("请先选一张牌");return}send("actionDiscard",{index:N.se});N.se=-1};this.hu=function(){send("actionHu",{})};this.p=function(){send("actionPeng",{})};this.g=function(){if(N.se>=0){send("actionGang",{index:N.se});return}var h=(N.state&&Array.isArray(N.state.hand))?N.state.hand:[],cnt={},i=0;for(i=0;i<h.length;i++)cnt[h[i]]=(cnt[h[i]]||0)+1;var ks=[];for(var k in cnt)if(cnt[k]===4)ks.push(k);if(ks.length===1){send("actionGang",{index:h.indexOf(ks[0])});return}if(ks.length>1){toast("你有多张可杠牌，请先点选其中一张");return}send("actionGang",{})};this.x=function(){send("actionPass",{})};this.cp=function(){var r=(N.roomId||el("room-inp").value||"").trim();if(!r){toast("暂无房间号");return}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(r).then(function(){toast("已复制房间号 "+r)}).catch(function(){toast("复制失败，请手动复制")})}else{var i=el("room-inp");i.focus();i.select();try{document.execCommand("copy");toast("已复制房间号 "+r)}catch(_e){toast("复制失败，请手动复制")}}}};
 function showActs(a){
   var hu=el("btn-hu"),peng=el("btn-peng"),discard=el("btn-discard"),pass=el("btn-pass"),gang=el("btn-gang"),hint=el("btn-hint");
