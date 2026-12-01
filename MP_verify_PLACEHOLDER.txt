@@ -1,0 +1,1 @@
+Replace this file with the official MP_verify_xxxxxxxx.txt downloaded from WeChat MP admin (业务域名校验). Keep the official filename at repo root so https://fuyang-mahjong.onrender.com/MP_verify_xxxxxxxx.txt is reachable after Render deploy.
