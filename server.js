@@ -646,6 +646,10 @@ class MahjongRoom {
     this.chips = [INITIAL_CHIPS, INITIAL_CHIPS, INITIAL_CHIPS, INITIAL_CHIPS];
     /** 本局开局时的四人筹码快照，用于结算弹窗显示「本局输赢」。 */
     this.roundChipBaseline = null;
+    /** 本局掷骰开牌信息：两骰定门、定墩与抓牌顺序。 */
+    this.dice = null;
+    /** 本局四门掷骰定庄结果。 */
+    this.dealerSelect = null;
   }
 
   /** 保证四人筹码为有限整数，避免 NaN 导致结算被跳过或 JSON 变成 null。 */
@@ -874,9 +878,106 @@ class MahjongRoom {
     return bestIdx;
   }
 
+  /**
+   * 四门定庄：四人各掷两骰一次，点数大者坐庄；并列最高则仅并列者重掷，直到决出唯一庄家。
+   */
+  rollForDealer() {
+    const windNames = ["东", "南", "西", "北"];
+    const results = [null, null, null, null];
+    let active = [0, 1, 2, 3];
+    let attempts = 0;
+    while (active.length > 1 && attempts < 24) {
+      attempts += 1;
+      for (let i = 0; i < active.length; i++) {
+        const seat = active[i];
+        const d1 = 1 + Math.floor(Math.random() * 6);
+        const d2 = 1 + Math.floor(Math.random() * 6);
+        results[seat] = { seat, d1, d2, sum: d1 + d2, attempt: attempts };
+      }
+      let best = -1;
+      for (let i = 0; i < active.length; i++) {
+        const s = results[active[i]].sum;
+        if (s > best) best = s;
+      }
+      active = active.filter((seat) => results[seat].sum === best);
+    }
+    this.dealer = active[0];
+    this.dealerSelect = {
+      rolls: results.map((r) =>
+        r
+          ? { seat: r.seat, d1: r.d1, d2: r.d2, sum: r.sum, attempt: r.attempt }
+          : null
+      ),
+      attempts,
+      dealerSeat: this.dealer,
+    };
+    const r = results[this.dealer];
+    const pname = this.players[this.dealer] ? this.players[this.dealer].name : windNames[this.dealer];
+    return `${pname}（${windNames[this.dealer]}）以 ${r.sum} 点坐庄`;
+  }
+
+  /**
+   * 标准开牌掷骰（两颗）：
+   * 1) 从庄家起算（庄=1）按座位顺时针数总和，落到谁就开谁门前牌墙；
+   * 2) 从该家牌墙右侧起数「总和」墩，该墩起作为牌头；
+   * 3) 抓牌顺序：庄 → 下家 → 对家 → 上家。
+   * 牌墙按东→南→西→北四门各 17 墩（34 张）首尾相接。
+   */
+  rollDiceAndOpenWall() {
+    const d1 = 1 + Math.floor(Math.random() * 6);
+    const d2 = 1 + Math.floor(Math.random() * 6);
+    const sum = d1 + d2;
+    const breakSeat = (this.dealer + ((sum - 1) % 4) + 4) % 4;
+    const WALL_PER = 34;
+    const stacks = ((sum - 1) % 17) + 1;
+    const base = breakSeat * WALL_PER;
+    const startInWall = WALL_PER - stacks * 2;
+    const openIndex = (base + startInWall + this.wall.length) % this.wall.length;
+    this.wall = this.wall.slice(openIndex).concat(this.wall.slice(0, openIndex));
+    const windNames = ["东", "南", "西", "北"];
+    this.dice = {
+      d1,
+      d2,
+      sum,
+      breakSeat,
+      openStacks: stacks,
+      openIndex,
+      dealOrder: [0, 1, 2, 3].map((i) => (this.dealer + i) % 4),
+      dealerSelect: this.dealerSelect,
+    };
+    return `${windNames[breakSeat]}家墙右起第 ${stacks} 墩开牌（骰 ${d1}+${d2}=${sum}）`;
+  }
+
+  /** 按标准顺序发开局手牌：三轮各抓 4 张，再各抓 1 张，庄家最后多抓 1 张。 */
+  dealOpeningHands() {
+    const order = [0, 1, 2, 3].map((i) => (this.dealer + i) % 4);
+    for (let r = 0; r < 3; r++) {
+      for (let oi = 0; oi < 4; oi++) {
+        const seat = order[oi];
+        for (let k = 0; k < 4; k++) {
+          if (!this.wall.length) break;
+          this.hands[seat].push(this.wall.shift());
+        }
+      }
+    }
+    for (let oi = 0; oi < 4; oi++) {
+      const seat = order[oi];
+      if (this.wall.length) this.hands[seat].push(this.wall.shift());
+    }
+    if (this.wall.length) this.hands[this.dealer].push(this.wall.shift());
+    const hd = this.hands[this.dealer];
+    this.lastDrawnSeat = this.dealer;
+    this.lastDrawnTile = hd.length ? hd[hd.length - 1] : null;
+    this.pendingWinDrawTile[this.dealer] = this.lastDrawnTile;
+    for (let i = 0; i < 4; i++) this.hands[i] = sr(this.hands[i]);
+  }
+
   startGame() {
-    const prevWinner = this.phase === "ended" ? this.winner : null;
-    const prevWinType = this.phase === "ended" ? this.winType : null;
+    const wasEnded = this.phase === "ended";
+    const prevWinner = wasEnded ? this.winner : null;
+    const prevWinType = wasEnded ? this.winType : null;
+    const prevDealer = this.dealer;
+    if (wasEnded) this.round += 1;
     this.addAiFillers();
     this.phase = "playing";
     this.pendingClaims = null;
@@ -894,25 +995,32 @@ class MahjongRoom {
     this.lastDrawnSeat = -1;
     this.lastDrawnTile = null;
     this.pendingWinDrawTile = [null, null, null, null];
-    if (prevWinner != null && prevWinType !== "draw") this.dealer = prevWinner;
-    else this.dealer = (this.round - 1) % 4;
+    this.dice = null;
+    this.dealerSelect = null;
+    // 首局四门掷骰定庄；之后赢家坐庄，流局则庄家连庄。
+    if (!wasEnded) {
+      const dealerMsg = this.rollForDealer();
+      this.addEvent(`四门掷骰定庄：${dealerMsg}`);
+    } else if (prevWinType !== "draw" && prevWinner != null) {
+      this.dealer = prevWinner;
+      const windNames = ["东", "南", "西", "北"];
+      const pname = this.players[this.dealer] ? this.players[this.dealer].name : windNames[this.dealer];
+      this.addEvent(`多局续庄：${pname}（${windNames[this.dealer]}）上局胡牌，本局坐庄`);
+    } else {
+      this.dealer = prevDealer;
+      const windNames = ["东", "南", "西", "北"];
+      const pname = this.players[this.dealer] ? this.players[this.dealer].name : windNames[this.dealer];
+      this.addEvent(`流局连庄：${pname}（${windNames[this.dealer]}）继续坐庄`);
+    }
     this.current = this.dealer;
+    const diceMsg = this.rollDiceAndOpenWall();
+    this.addEvent(`庄家掷骰开牌：${diceMsg}；抓牌顺序庄→下→对→上`);
     // 先定翻牌并摘掉牌尾翻出区（翻出张及其后方），再发牌；此后仅从剩余墙头摸牌。
     this.determineLaiziFromTail();
     if (this.deadTailTiles.length > 0 && this.laizi) {
       this.addEvent(`牌尾翻出翻牌 ${dp(this.laizi)}，翻出区 ${this.deadTailTiles.length} 张已从牌墙移除`);
     }
-    for (let i = 0; i < 4; i++) {
-      const n = i === this.dealer ? 14 : 13;
-      for (let j = 0; j < n; j++) this.hands[i].push(this.wall.shift());
-      if (i === this.dealer) {
-        const hd = this.hands[this.dealer];
-        this.lastDrawnSeat = this.dealer;
-        this.lastDrawnTile = hd[hd.length - 1];
-        this.pendingWinDrawTile[this.dealer] = this.lastDrawnTile;
-      }
-      this.hands[i] = sr(this.hands[i]);
-    }
+    this.dealOpeningHands();
     this.normalizeChipBalances();
     this.roundChipBaseline = this.chips.slice();
     this.addEvent("牌局开始");
@@ -1267,6 +1375,25 @@ class MahjongRoom {
       round: this.round,
       dealer: this.dealer,
       current: this.current,
+      dice: this.dice
+        ? {
+            d1: this.dice.d1,
+            d2: this.dice.d2,
+            sum: this.dice.sum,
+            breakSeat: this.dice.breakSeat,
+            openStacks: this.dice.openStacks,
+            dealOrder: this.dice.dealOrder.slice(),
+            dealerSelect: this.dealerSelect
+              ? {
+                  attempts: this.dealerSelect.attempts,
+                  dealerSeat: this.dealerSelect.dealerSeat,
+                  rolls: this.dealerSelect.rolls.map((r) =>
+                    r ? { seat: r.seat, d1: r.d1, d2: r.d2, sum: r.sum, attempt: r.attempt } : null
+                  ),
+                }
+              : null,
+          }
+        : null,
       wallLeft: this.wall.length,
       deadTailCount: this.deadTailTiles.length,
       deadTailTiles: this.deadTailTiles.slice(),

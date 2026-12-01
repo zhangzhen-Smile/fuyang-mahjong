@@ -537,6 +537,68 @@ body{
   transition:opacity .25s ease,transform .25s ease;
 }
 #toast.s{opacity:1;transform:translateX(-50%) translateY(0)}
+#dice-overlay{
+  display:none;position:fixed;inset:0;z-index:1200;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.55);backdrop-filter:blur(3px);
+}
+#dice-overlay.on{display:flex}
+.dice-panel{
+  text-align:center;color:#f5e6c8;padding:22px 28px;border-radius:18px;
+  background:linear-gradient(160deg,#1f4630,#0d2818 72%);
+  border:1px solid rgba(232,184,75,.4);
+  box-shadow:0 20px 50px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08);
+  min-width:min(86vw,320px);
+}
+.dice-panel h3{font-size:18px;letter-spacing:2px;margin-bottom:14px;color:#ffe7a8}
+.dice-row{display:flex;gap:18px;justify-content:center;margin:10px 0 14px;perspective:500px}
+.die{
+  width:56px;height:56px;border-radius:12px;position:relative;
+  background:linear-gradient(145deg,#fffef8,#e8dcc0);
+  border:1px solid #c4a878;
+  box-shadow:0 2px 0 #a88858,0 4px 0 #8a6f48,0 8px 16px rgba(0,0,0,.35);
+  transform:rotateX(12deg);transform-style:preserve-3d;
+}
+.die.rolling{animation:dieShake .12s linear infinite}
+@keyframes dieShake{
+  0%{transform:rotateX(12deg) rotateZ(-8deg) translateY(0)}
+  50%{transform:rotateX(0deg) rotateZ(10deg) translateY(-4px)}
+  100%{transform:rotateX(12deg) rotateZ(-6deg) translateY(2px)}
+}
+.die .pip{
+  display:none;position:absolute;width:9px;height:9px;border-radius:50%;background:#2a1c10;
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.25);
+}
+.die .p1{left:10px;top:10px}.die .p2{left:10px;top:24px}.die .p3{right:10px;top:10px}
+.die .p4{left:50%;top:50%;transform:translate(-50%,-50%)}
+.die .p5{right:10px;bottom:10px}.die .p6{right:10px;top:24px}.die .p7{left:10px;bottom:10px}
+.die[data-v="1"] .p4{display:block}
+.die[data-v="2"] .p1,.die[data-v="2"] .p7{display:block}
+.die[data-v="3"] .p1,.die[data-v="3"] .p4,.die[data-v="3"] .p7{display:block}
+.die[data-v="4"] .p1,.die[data-v="4"] .p3,.die[data-v="4"] .p5,.die[data-v="4"] .p7{display:block}
+.die[data-v="5"] .p1,.die[data-v="5"] .p3,.die[data-v="5"] .p4,.die[data-v="5"] .p5,.die[data-v="5"] .p7{display:block}
+.die[data-v="6"] .p1,.die[data-v="6"] .p3,.die[data-v="6"] .p2,.die[data-v="6"] .p6,.die[data-v="6"] .p5,.die[data-v="6"] .p7{display:block}
+.dice-sum{font-size:22px;font-weight:800;color:#ffd27a;margin:4px 0 8px}
+.dice-desc{font-size:13px;line-height:1.55;color:#d8c8a8;max-width:300px;margin:0 auto}
+.dice-dealer-list{display:flex;flex-direction:column;gap:8px;margin:8px 0 12px;text-align:left}
+.dice-dealer-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.08);font-size:13px;
+}
+.dice-dealer-row.win{
+  border-color:rgba(232,184,75,.55);background:rgba(232,184,75,.14);
+  box-shadow:0 0 12px rgba(232,184,75,.2);
+}
+.dice-dealer-row .nm{font-weight:700;color:#f5e6c8}
+.dice-dealer-row .pts{font-weight:800;color:#ffd27a;letter-spacing:1px}
+.dice-open-block{margin-top:6px}
+.dice-open-block.hidden{display:none}
+#dice-chip{
+  display:none;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+  background:rgba(232,184,75,.14);border:1px solid rgba(232,184,75,.3);
+  color:#ffd27a;font-size:11px;font-weight:700;white-space:nowrap;
+}
+#dice-chip.on{display:inline-flex}
 #quick-box{top:calc(var(--quick-top) + var(--pad-safe-t));right:max(8px,var(--pad-safe-r))}
 #turn-info{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(28vw,220px)}
 .hb{width:100%;max-width:100%}
@@ -773,6 +835,7 @@ body{
       <div class="info-item flip-item"><span class="lb">翻</span><span class="val" id="flip-lbl">?</span></div>
       <div class="info-item"><span class="lb">赖</span><span id="lz-host" class="lz-host"></span></div>
       <div class="info-item"><span class="lb">余</span><span class="val" id="wall">0</span></div>
+      <span id="dice-chip" title="本局掷骰开牌"></span>
     </div>
     <div id="room-entry">
       <span id="conn-mini">未连接</span>
@@ -801,6 +864,20 @@ body{
   </div>
 </div>
 <div id="toast"></div>
+<div id="dice-overlay" aria-live="polite">
+  <div class="dice-panel">
+    <h3 id="dice-title">四门掷骰定庄</h3>
+    <div id="dice-dealer-list" class="dice-dealer-list"></div>
+    <div id="dice-open-block" class="dice-open-block hidden">
+      <div class="dice-row">
+        <div class="die" id="die-1" data-v="1"><span class="pip p1"></span><span class="pip p2"></span><span class="pip p3"></span><span class="pip p4"></span><span class="pip p5"></span><span class="pip p6"></span><span class="pip p7"></span></div>
+        <div class="die" id="die-2" data-v="1"><span class="pip p1"></span><span class="pip p2"></span><span class="pip p3"></span><span class="pip p4"></span><span class="pip p5"></span><span class="pip p6"></span><span class="pip p7"></span></div>
+      </div>
+      <div class="dice-sum" id="dice-sum">--</div>
+    </div>
+    <div class="dice-desc" id="dice-desc">四人各掷两骰，点数大者坐庄</div>
+  </div>
+</div>
 <button type="button" id="btn-new-round-float" class="b-3d" onclick="G.s()">再来一局</button>
 <div class="mk" id="modal"><div class="mb"><button type="button" id="modal-close-end" class="m-close" onclick="G.cec()" aria-label="关闭">×</button><h2 id="m-t">🎉</h2><div class="sb" id="m-s"></div><div class="de" id="m-d"></div><div id="m-win-wrap" class="m-win-wrap"></div><button id="btn-new-round" class="b b-3d b-h" onclick="G.s()" style="display:inline-block">再来一局</button></div></div>
 <div class="mk" id="tile-modal"><div class="mb tile-box"><button type="button" class="m-close" onclick="G.thc()" aria-label="关闭">×</button><h2>牌剩余量</h2><div class="sb">基于全副 136 张：减去你的手牌、四家弃牌与明牌；并减去已从牌墙摘除的牌尾翻出区。</div><div id="tile-list" class="tile-list"></div><button type="button" class="tile-close-btn" onclick="G.thc()">关闭</button></div></div>
@@ -871,6 +948,92 @@ function aiConfig(){var d=Number(el("ai-delay").value);if(!Number.isFinite(d))d=
 function setAiConfig(c){if(!c)return;if(typeof c.aiFillEnabled==="boolean")el("ai-fill").checked=c.aiFillEnabled;if(c.aiDelayMs!==undefined){var d=Number(c.aiDelayMs);if(Number.isFinite(d))el("ai-delay").value=Math.max(150,Math.min(3000,Math.floor(d)));}}
 function setConn(t){var c=el("conn"),m=el("conn-mini");if(c)c.textContent=t;if(m)m.textContent=t}
 function toast(m){var t=el("toast");t.textContent=m;t.classList.add("s");clearTimeout(N._tt);N._tt=setTimeout(function(){el("toast").classList.remove("s")},2200)}
+function seatRoleFromDealer(abs){if(!N.state)return"座位";var d=N.state.dealer||0;return["庄家","下家","对家","上家"][(abs-d+4)%4]}
+function seatViewName(abs){var r=rel(abs);return["你","右家","对家","左家"][r]||("座位"+abs)}
+function seatAbsName(abs){var p=N.state&&N.state.players&&N.state.players[abs];return(p&&p.name)?p.name:(["东","南","西","北"][abs]||("座位"+abs))}
+function setDieFace(node,v){if(!node)return;node.dataset.v=String(Math.max(1,Math.min(6,v|0)))}
+function diceKey(d){var ds=d&&d.dealerSelect?d.dealerSelect.dealerSeat:"x";return d?([d.d1,d.d2,d.sum,d.breakSeat,d.openStacks,ds,N.state&&N.state.round].join("-")):""}
+function renderDealerSelectRows(ds,animate){
+  var box=el("dice-dealer-list");if(!box||!ds||!ds.rolls)return;
+  box.innerHTML="";
+  for(var i=0;i<4;i++){
+    var r=ds.rolls[i];if(!r)continue;
+    var row=document.createElement("div");
+    row.className="dice-dealer-row"+(r.seat===ds.dealerSeat?" win":"");
+    var left=document.createElement("span");left.className="nm";
+    left.textContent=seatAbsName(r.seat)+"（"+seatViewName(r.seat)+"）";
+    var right=document.createElement("span");right.className="pts";
+    right.textContent=animate?"掷骰中…":(r.d1+"+"+r.d2+"="+r.sum);
+    row.appendChild(left);row.appendChild(right);box.appendChild(row);
+  }
+}
+function playOpenDiceOnly(dice){
+  var ov=el("dice-overlay"),title=el("dice-title"),openBlk=el("dice-open-block"),list=el("dice-dealer-list");
+  var d1=el("die-1"),d2=el("die-2"),sumEl=el("dice-sum"),desc=el("dice-desc");
+  if(!ov||!d1||!d2||!sumEl)return;
+  if(list)list.innerHTML="";
+  if(title)title.textContent="庄家掷骰开牌";
+  if(openBlk)openBlk.classList.remove("hidden");
+  d1.classList.add("rolling");d2.classList.add("rolling");
+  sumEl.textContent="掷骰中…";
+  if(desc)desc.textContent="从庄家起算定门，再从该家牌墙右侧数墩开牌";
+  var t2=0;
+  N._diceTimer=setInterval(function(){
+    setDieFace(d1,1+Math.floor(Math.random()*6));
+    setDieFace(d2,1+Math.floor(Math.random()*6));
+    t2++;
+    if(t2<12)return;
+    clearInterval(N._diceTimer);N._diceTimer=null;
+    d1.classList.remove("rolling");d2.classList.remove("rolling");
+    setDieFace(d1,dice.d1);setDieFace(d2,dice.d2);
+    sumEl.textContent=dice.d1+" + "+dice.d2+" = "+dice.sum;
+    var who=seatRoleFromDealer(dice.breakSeat)+"（"+seatViewName(dice.breakSeat)+"）";
+    if(desc)desc.textContent="开 "+who+" 牌墙，右起第 "+dice.openStacks+" 墩；庄先抓，依次下家、对家、上家";
+    speakEvent("掷骰 "+dice.sum+" 点，"+seatRoleFromDealer(dice.breakSeat)+"开牌");
+    N._diceHide=setTimeout(function(){ov.classList.remove("on")},2400);
+  },70);
+}
+function playDiceReveal(dice){
+  if(!dice)return;
+  var ov=el("dice-overlay"),title=el("dice-title"),openBlk=el("dice-open-block");
+  var desc=el("dice-desc");
+  if(!ov)return;
+  clearTimeout(N._diceHide);clearInterval(N._diceTimer);
+  ov.classList.add("on");
+  var ds=dice.dealerSelect;
+  if(!ds||!ds.rolls){
+    playOpenDiceOnly(dice);
+    return;
+  }
+  if(openBlk)openBlk.classList.add("hidden");
+  if(title)title.textContent="四门掷骰定庄";
+  if(desc)desc.textContent="首局四人各掷两骰，点数大者坐庄；之后谁胡谁坐庄";
+  renderDealerSelectRows(ds,true);
+  var ticks=0;
+  N._diceTimer=setInterval(function(){
+    ticks++;
+    var rows=el("dice-dealer-list")?el("dice-dealer-list").querySelectorAll(".pts"):[];
+    for(var i=0;i<rows.length;i++){
+      var a=1+Math.floor(Math.random()*6),b=1+Math.floor(Math.random()*6);
+      rows[i].textContent=a+"+"+b+"="+(a+b);
+    }
+    if(ticks<12)return;
+    clearInterval(N._diceTimer);N._diceTimer=null;
+    renderDealerSelectRows(ds,false);
+    var dealerName=seatAbsName(ds.dealerSeat);
+    if(desc)desc.textContent=dealerName+" 坐庄"+(ds.attempts>1?"（经 "+ds.attempts+" 轮比点）":"");
+    speakEvent(dealerName+"坐庄");
+    setTimeout(function(){playOpenDiceOnly(dice)},1100);
+  },70);
+}
+function updateDiceChip(){
+  var chip=el("dice-chip"),d=N.state&&N.state.dice;
+  if(!chip)return;
+  if(!d||N.state.phase==="lobby"){chip.classList.remove("on");chip.textContent="";return}
+  chip.classList.add("on");
+  var dealerBit=d.dealerSelect?"庄"+seatViewName(d.dealerSelect.dealerSeat)+" · ":"";
+  chip.textContent=dealerBit+"开"+d.d1+"+"+d.d2+"="+d.sum+" · "+seatRoleFromDealer(d.breakSeat)+"右"+d.openStacks+"墩";
+}
 function warmupSpeech(){if(!("speechSynthesis" in window))return false;try{var u=new SpeechSynthesisUtterance(" ");u.lang="zh-CN";u.volume=0;window.speechSynthesis.speak(u);window.speechSynthesis.cancel();return true}catch(_e){return false}}
 function tryAutoLandscape(){if(!window.matchMedia||!window.matchMedia("(hover:none) and (pointer:coarse)").matches)return;var so=screen.orientation;if(!so||typeof so.lock!=="function")return;function lk(){try{var p=so.lock("landscape");if(p&&p.catch)p.catch(function(){})}catch(_e){}}if(document.fullscreenElement){lk();return}var r=document.documentElement,rf=r.requestFullscreen||r.webkitRequestFullscreen||r.msRequestFullscreen;if(typeof rf==="function"){try{var pr=rf.call(r);if(pr&&pr.then)pr.then(function(){lk()}).catch(function(){lk()});else lk()}catch(_e){lk()}}else lk()}
 function unlockAudio(){if(N.audioUnlocked)return;N.audioUnlocked=true;warmupSpeech();tryAutoLandscape()}
@@ -879,9 +1042,9 @@ function speakDiscard(abs,tile){speakText(dp(tile))}
 function speakEvent(msg){if(!msg)return;if(msg.indexOf("杠上开花")>=0){speakText("杠上开花");return}if(msg.indexOf("暗杠")>=0){speakText("暗杠");return}if(msg.indexOf(" 杠 ")>=0||msg.indexOf("杠 ")>=0){speakText("杠");return}if(msg.indexOf("点炮胡")>=0||msg.indexOf("自摸胡牌")>=0){speakText("胡");return}if(msg.indexOf("碰 ")>=0||msg.indexOf(" 碰")>=0){speakText("碰");return}}
 function connect(){if(N.ws&&N.connected)return;var u=(location.protocol==="https:"?"wss://":"ws://")+location.host;N.ws=new WebSocket(u);setConn("连接中...");N.ws.onopen=function(){N.connected=true;setConn("已连接 "+u)};N.ws.onclose=function(){N.connected=false;setConn("连接断开")};N.ws.onerror=function(){setConn("连接失败")};N.ws.onmessage=function(e){var m=JSON.parse(e.data);if(m.type==="joined"){N.roomId=m.payload.roomId;N.seat=m.payload.seat;el("room-inp").value=N.roomId;toast("已加入房间 "+N.roomId);var pm=el("prep-modal");if(pm)pm.classList.remove("s")}if(m.type==="error")toast(m.payload.message||"操作失败");if(m.type==="state")consumeState(m.payload);};}
 function send(t,p){if(!N.ws||N.ws.readyState!==1){toast("未连接服务器");return}N.ws.send(JSON.stringify({type:t,payload:p||{}}))}
-function consumeState(s){var o=N.state;if(o&&o.hand&&s.hand&&s.hand.length===o.hand.length+1){var c={},d;for(var i=0;i<o.hand.length;i++)c[o.hand[i]]=(c[o.hand[i]]||0)+1;for(var j=0;j<s.hand.length;j++){d=s.hand[j];c[d]=(c[d]||0)-1}for(var k in c)if(c[k]===-1){N.newDrawTile=k;break}}if(o&&o.hand&&s.hand&&s.hand.length<=o.hand.length)N.newDrawTile=null;N.state=s;if(s.phase!=="ended")N.endModalDismissed=false;else if(o&&o.phase!=="ended")N.endModalDismissed=false;setAiConfig(s.aiConfig);if(s.phase==="playing"){var pm=el("prep-modal");if(pm)pm.classList.remove("s")}if(s.events&&s.events.length){var ev=s.events[s.events.length-1];if(ev.ts>N.lastEventTs){N.lastEventTs=ev.ts;toast(ev.message);speakEvent(ev.message)}}render();}
+function consumeState(s){var o=N.state;if(o&&o.hand&&s.hand&&s.hand.length===o.hand.length+1){var c={},d;for(var i=0;i<o.hand.length;i++)c[o.hand[i]]=(c[o.hand[i]]||0)+1;for(var j=0;j<s.hand.length;j++){d=s.hand[j];c[d]=(c[d]||0)-1}for(var k in c)if(c[k]===-1){N.newDrawTile=k;break}}if(o&&o.hand&&s.hand&&s.hand.length<=o.hand.length)N.newDrawTile=null;var prevDice=o&&o.dice?diceKey(o.dice):"";var nextDice=s&&s.dice?diceKey(s.dice):"";var showDice=!!(s&&s.dice&&s.phase==="playing"&&nextDice&&nextDice!==prevDice&&(!o||o.phase!=="playing"||prevDice!==nextDice));N.state=s;if(s.phase!=="ended")N.endModalDismissed=false;else if(o&&o.phase!=="ended")N.endModalDismissed=false;setAiConfig(s.aiConfig);if(s.phase==="playing"){var pm=el("prep-modal");if(pm)pm.classList.remove("s")}if(s.events&&s.events.length){var ev=s.events[s.events.length-1];if(ev.ts>N.lastEventTs){N.lastEventTs=ev.ts;var skipToast=showDice&&ev.message&&(/掷骰|定庄|开牌/.test(ev.message));if(!skipToast){toast(ev.message);speakEvent(ev.message)}}}render();if(showDice)playDiceReveal(s.dice);}
 function renderNames(){if(!N.state||!N.state.players)return;var lb=["lb-u","lb-r","lb-t","lb-l"];for(var r=0;r<4;r++){var a=mapAbs(r),p=N.state.players[a],x=el(lb[r]);if(!p||!x)continue;var tag=p.isAI?"[AI]":"";var ch=chipAtSeat(a);var txt=(r===0?"你":"玩家"+(a+1))+"："+p.name+tag+(p.connected?"":"(离线)")+"|"+ch;if(x.dataset.nm===txt)continue;x.dataset.nm=txt;x.innerHTML='<span class="lab-line"><span class="dot"></span>'+(r===0?"你":"玩家"+(a+1))+"："+p.name+tag+(p.connected?"":"(离线)")+'</span><span class="chip-val">💰'+ch+"</span>"}}
-function renderTop(){if(!N.state)return;el("rnd").textContent=N.state.round||1;el("dlr").textContent=["东","南","西","北"][rel(N.state.dealer||0)];el("flip-lbl").textContent=N.state.flipTile?dp(N.state.flipTile):"?";var lzH=el("lz-host");if(lzH){var lzKey=N.state.laizi||"?";if(lzH.dataset.lz!==lzKey){lzH.dataset.lz=lzKey;lzH.innerHTML="";if(N.state.laizi){var lt=document.createElement("div");lt.className="t lz";fillTileFace(lt,N.state.laizi);lzH.appendChild(lt)}else{var ph=document.createElement("span");ph.className="val";ph.textContent="?";lzH.appendChild(ph)}}}el("wall").textContent=N.state.wallLeft||0;if(N.state.phase==="lobby")el("turn-info").textContent="房间 "+(N.roomId||"-")+" 等待开局";else if(N.state.phase==="playing")el("turn-info").textContent=(rel(N.state.current)===0?"你的":"其他玩家")+"回合";else el("turn-info").textContent="本局结束";var ls=["lb-u","lb-r","lb-t","lb-l"];for(var i=0;i<4;i++){var e=el(ls[i]);if(e){if(N.state.phase==="playing"&&rel(N.state.current)===i)e.classList.add("act");else e.classList.remove("act")}}}
+function renderTop(){if(!N.state)return;el("rnd").textContent=N.state.round||1;el("dlr").textContent=["东","南","西","北"][rel(N.state.dealer||0)];el("flip-lbl").textContent=N.state.flipTile?dp(N.state.flipTile):"?";var lzH=el("lz-host");if(lzH){var lzKey=N.state.laizi||"?";if(lzH.dataset.lz!==lzKey){lzH.dataset.lz=lzKey;lzH.innerHTML="";if(N.state.laizi){var lt=document.createElement("div");lt.className="t lz";fillTileFace(lt,N.state.laizi);lzH.appendChild(lt)}else{var ph=document.createElement("span");ph.className="val";ph.textContent="?";lzH.appendChild(ph)}}}el("wall").textContent=N.state.wallLeft||0;updateDiceChip();if(N.state.phase==="lobby")el("turn-info").textContent="房间 "+(N.roomId||"-")+" 等待开局";else if(N.state.phase==="playing")el("turn-info").textContent=(rel(N.state.current)===0?"你的":"其他玩家")+"回合";else el("turn-info").textContent="本局结束";var ls=["lb-u","lb-r","lb-t","lb-l"];for(var i=0;i<4;i++){var e=el(ls[i]);if(e){if(N.state.phase==="playing"&&rel(N.state.current)===i)e.classList.add("act");else e.classList.remove("act")}}}
 function fillTileFace(e,t){e.innerHTML="";if(ih(t))e.classList.add("hn","h"+nm(t));else{var u=st(t),ci=["wan","tong","tiao"].indexOf(u);e.classList.add(["wn","tg","tt"][ci])}putGlyph(e,t)}
 function handKey(hand,wTile,nd,se){return (hand||[]).join(",")+"|"+(wTile||"")+"|"+(nd==null?"":nd)+"|"+(se==null?"":se)}
 function updateHandSelection(){var c=el("human-hand");if(!c)return;var tiles=c.children;for(var i=0;i<tiles.length;i++){if(tiles[i].classList)tiles[i].classList.toggle("sel",i===N.se)}}
