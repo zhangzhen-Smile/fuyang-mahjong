@@ -88,6 +88,20 @@ function seatAbsName(abs) {
 function seatViewName(abs) {
   return ["你", "下家", "对家", "上家"][rel(abs)] || ("座位" + abs);
 }
+/** 界面展示名：优先用玩家/AI 昵称（豆包、千问、文心等），自己无昵称时显示「你」 */
+function displaySeatName(abs) {
+  const p = state.game && state.game.players && state.game.players[abs];
+  if (p && p.name) return p.name;
+  if (abs === state.seat) return state.name || "你";
+  return seatViewName(abs);
+}
+/** 事件文案：自己的昵称换成「你」，其余保留豆包/千问/文心等原名 */
+function localizeEventMessage(msg, g) {
+  if (!msg || !g || !Array.isArray(g.players)) return msg;
+  const me = g.players[state.seat];
+  if (!me || !me.name) return msg;
+  return String(msg).split(String(me.name)).join("你");
+}
 function relSeatTitle(r) {
   return ["你", "下家", "对家", "上家"][r] || "座位";
 }
@@ -127,7 +141,7 @@ function viewGame(g) {
 }
 
 const Dice = createDiceCeremony({
-  seatAbsName,
+  seatAbsName: displaySeatName,
   seatViewName,
   seatRoleFromDealer,
   speakEvent(msg) {
@@ -275,7 +289,7 @@ function updateTurnInfo(g) {
   else if (g.phase === "ended") state.turnInfo = "本局结束";
   else if (g.phase === "playing") {
     const r = rel(g.current);
-    state.turnInfo = r === 0 ? "你的回合" : (relSeatTitle(r) + "回合");
+    state.turnInfo = r === 0 ? "你的回合" : (displaySeatName(mapAbs(r)) + "回合");
   } else state.turnInfo = "对局中";
 }
 
@@ -377,7 +391,7 @@ const net = createNet({
         state.showRoom = false;
         state.showHint = false;
         state.endModalDismissed = false;
-        const wname = (s.winner != null && s.players && s.players[s.winner]) ? s.players[s.winner].name : "";
+        const wname = (s.winner != null) ? displaySeatName(s.winner) : "";
         if (s.winType === "draw") toast("流局");
         else if (s.winner === state.seat) {
           toast(s.gangFlower ? "杠上开花，你胡了" : "你胡了");
@@ -397,8 +411,9 @@ const net = createNet({
           } else if (diceBusy) {
             // 掷骰仪式中不刷出牌/开局碎提示（与网页 dice-lock 一致）
           } else if (!/掷骰|定庄|开牌|续庄|连庄|牌局开始|翻牌/.test(ev.message)) {
-            toast(ev.message);
-            Voice.speakEvent(ev.message);
+            const tip = localizeEventMessage(ev.message, s);
+            toast(tip);
+            Voice.speakEvent(tip);
           }
         }
       }
@@ -645,7 +660,7 @@ function drawTopbar(g) {
   ctx.textAlign = "center";
   ctx.font = "bold " + Math.max(12, L.uiFs + 1) + "px sans-serif";
   ctx.fillStyle = "#ffe7a8";
-  ctx.fillText("阜阳麻将", bx + bw / 2, by + bh / 2);
+  ctx.fillText("若风休闲", bx + bw / 2, by + bh / 2);
 
   const rnd = g ? (g.round || 1) : 1;
   const dlr = g ? ["东", "南", "西", "北"][rel(g.dealer || 0)] : "-";
@@ -725,7 +740,7 @@ function drawChipIcon(x, y, r) {
 function drawSeatBadge(g, r, x, y, align) {
   const abs = mapAbs(r);
   const p = g.players && g.players[abs];
-  const who = relSeatTitle(r);
+  const who = r === 0 ? "你" : displaySeatName(abs);
   const chips = chipOf(g, abs);
   const active = g.phase === "playing" && rel(g.current) === r;
   const isAI = !!(p && p.isAI);
@@ -1618,7 +1633,7 @@ function drawEndOverlay(g, btns) {
   let title = "本局结束";
   if (g.winType === "draw") title = "流局";
   else if (g.winner === state.seat) title = "你胡了";
-  else if (g.players && g.players[g.winner]) title = g.players[g.winner].name + " 胡了";
+  else if (g.winner != null) title = displaySeatName(g.winner) + " 胡了";
   ctx.fillText(title, W / 2, ey + 48);
   ctx.font = "14px sans-serif";
   ctx.fillStyle = "#d2c4a4";
@@ -1632,7 +1647,7 @@ function drawEndOverlay(g, btns) {
     for (let i = 0; i < 4; i++) {
       const p = g.players && g.players[i];
       if (!p) continue;
-      parts.push((p.name || ("座位" + (i + 1))) + " " + fmtChipDelta(g.chipDeltaThisRound[i]));
+      parts.push(displaySeatName(i) + " " + fmtChipDelta(g.chipDeltaThisRound[i]));
     }
     ctx.fillStyle = "#ffd27a";
     ctx.font = "12px sans-serif";
@@ -1668,7 +1683,7 @@ function drawRoomPanel(btns, asOverlay) {
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#ffe7a8";
   ctx.font = "bold 24px sans-serif";
-  ctx.fillText("阜阳麻将", px + pw / 2, py + 28);
+  ctx.fillText("若风休闲", px + pw / 2, py + 28);
   ctx.fillStyle = "rgba(232,184,75,.9)";
   ctx.font = "12px sans-serif";
   ctx.fillText("房间准备", px + pw / 2, py + 50);
@@ -1779,7 +1794,7 @@ function drawLobby() {
     ctx.font = "bold 28px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("阜阳麻将", W / 2, H * 0.28);
+    ctx.fillText("若风休闲", W / 2, H * 0.28);
     drawResumeModal(btns);
   } else {
     drawRoomPanel(btns, false);

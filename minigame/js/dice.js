@@ -218,7 +218,7 @@ function createDiceCeremony(api) {
       for (let j = 0; j < S.rows.length; j++) S.rows[j].active = false;
       cur.active = true;
       cur.pts = "…";
-      S.desc = cur.name + "（" + cur.view + "）掷骰中";
+      S.desc = (cur.view || cur.name) + "掷骰中";
       S.openRolling = false;
       if (S.faceTimer) clearInterval(S.faceTimer);
       cur.rolling = true;
@@ -326,7 +326,7 @@ function createDiceCeremony(api) {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      const label = row.name + "·" + row.view;
+      const label = row.view || row.name;
       ctx.fillStyle = "#f5e6c8";
       ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "left";

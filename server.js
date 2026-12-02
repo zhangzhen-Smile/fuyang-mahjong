@@ -797,16 +797,19 @@ class MahjongRoom {
 
   addAiFillers() {
     if (!this.aiFillEnabled) return;
+    const aiNames = ["豆包", "千问", "文心"];
+    let aiIdx = 0;
     for (let i = 0; i < 4; i++) {
       if (this.players[i]) continue;
       this.players[i] = {
         seat: i,
         client: null,
         id: `ai-${this.roomId}-${i}`,
-        name: `电脑${i + 1}`,
+        name: aiNames[aiIdx % aiNames.length],
         connected: true,
         isAI: true,
       };
+      aiIdx += 1;
       this.addEvent(`${this.players[i].name} 补位加入`);
     }
   }
