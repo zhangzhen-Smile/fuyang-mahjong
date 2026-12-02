@@ -800,10 +800,18 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - x, 3);
 }
 
-function discardTileSize() {
-  // 桌面已出牌放大至 1.5 倍
-  const dw = Math.max(18, Math.round(L.dptW * 1.5));
-  const dh = Math.round(dw * (27 / 19));
+/** 落河收纳尺寸（散开后回到 1 倍） */
+function discardPoolSize() {
+  const dw = Math.max(14, L.dptW);
+  const dh = Math.max(18, L.dptH);
+  return { dw, dh };
+}
+
+/** 中央聚焦尺寸（1.5 倍） */
+function discardFocusSize() {
+  const base = discardPoolSize();
+  const dw = Math.round(base.dw * 1.5);
+  const dh = Math.round(base.dh * 1.5);
   return { dw, dh };
 }
 
@@ -825,12 +833,18 @@ function discardSeatOrigin(seatAbs, dw, dh) {
   return { x: s.x + Math.max(2, s.w - dw - 4), y: s.y + s.h * 0.42 - dh / 2 };
 }
 
+/** 相对座位：上家/对家 → 左收纳；我/下家 → 右收纳 */
+function discardSideOfSeat(seatAbs) {
+  const r = rel(seatAbs);
+  return r === 2 || r === 3 ? "left" : "right";
+}
+
 function listDiscardTiles(g) {
   const tiles = [];
   for (let a = 0; a < 4; a++) {
     const ds = (g.discards && g.discards[a]) || [];
     for (let i = 0; i < ds.length; i++) {
-      tiles.push({ t: ds[i], a, i, key: a + "-" + i });
+      tiles.push({ t: ds[i], a, i, key: a + "-" + i, side: discardSideOfSeat(a) });
     }
   }
   return tiles;
@@ -857,16 +871,15 @@ function syncDiscardAnim(g) {
   }
   const latest = latestDiscardInfo(g);
   const now = Date.now();
-  const { dw, dh } = discardTileSize();
+  const focus = discardFocusSize();
   const c = L.areas.center;
-  const cx = c.x + c.w / 2 - dw / 2;
-  const cy = c.y + c.h / 2 - dh / 2;
+  const cx = c.x + c.w / 2 - focus.dw / 2;
+  const cy = c.y + c.h / 2 - focus.dh / 2;
 
-  // 清理已不在牌河中的散开动画
   const live = {};
   const all = listDiscardTiles(g);
   for (let i = 0; i < all.length; i++) live[all[i].key] = true;
-  anim.spread = (anim.spread || []).filter((s) => live[s.key] && now - s.t0 < 520);
+  anim.spread = (anim.spread || []).filter((s) => live[s.key] && now - s.t0 < 560);
 
   if (!latest) {
     anim.focusKey = null;
@@ -876,24 +889,20 @@ function syncDiscardAnim(g) {
   }
 
   if (latest.key !== anim.focusKey) {
-    // 上一张中央牌：飞散到牌河两侧网格
     if (anim.focusKey && anim.focusTile != null && live[anim.focusKey]) {
-      const from = {
-        x: cx,
-        y: cy
-      };
       anim.spread.push({
         key: anim.focusKey,
         tile: anim.focusTile,
         seat: anim.focusSeat,
+        side: discardSideOfSeat(anim.focusSeat),
         t0: now,
-        fromX: from.x,
-        fromY: from.y,
-        // to 在绘制时按当前网格重算，保证布局稳定
-        pending: true
+        fromX: cx,
+        fromY: cy,
+        fromDw: focus.dw,
+        fromDh: focus.dh
       });
     }
-    const origin = discardSeatOrigin(latest.seat, dw, dh);
+    const origin = discardSeatOrigin(latest.seat, focus.dw, focus.dh);
     anim.focusKey = latest.key;
     anim.focusTile = latest.tile;
     anim.focusSeat = latest.seat;
@@ -906,28 +915,73 @@ function syncDiscardAnim(g) {
   }
 }
 
-function discardGridLayout(boxX, boxY, boxW, boxH, dw, dh, count) {
-  const gap = 4;
-  const cols = Math.max(5, Math.floor((boxW - 8) / (dw + gap)));
-  const maxRows = Math.max(1, Math.floor((boxH - 8) / (dh + gap)));
-  const maxShow = cols * maxRows;
-  const startIdx = Math.max(0, count - maxShow);
-  const shown = count - startIdx;
-  const rows = Math.max(1, Math.ceil(shown / cols));
-  const usedH = rows * (dh + gap) - gap;
-  const startY = boxY + Math.max(6, (boxH - usedH) / 2);
-  return { gap, cols, maxShow, startIdx, startY };
+/**
+ * 单侧收纳网格：在可放行列基础上再多 2 行 2 列，必要时略缩小牌面以装下
+ */
+function fitSideDiscardGrid(areaW, areaH, baseDw, baseDh) {
+  const gap = 2;
+  let cols = Math.max(3, Math.floor((areaW - 4) / (baseDw + gap))) + 2;
+  let rows = Math.max(3, Math.floor((areaH - 4) / (baseDh + gap))) + 2;
+  cols = Math.max(4, Math.min(cols, 10));
+  rows = Math.max(4, Math.min(rows, 8));
+  let dw = Math.floor((areaW - 4 - (cols - 1) * gap) / cols);
+  let dh = Math.round(dw * (27 / 19));
+  if (rows * (dh + gap) - gap > areaH - 4) {
+    dh = Math.floor((areaH - 4 - (rows - 1) * gap) / rows);
+    dw = Math.max(10, Math.round(dh * (19 / 27)));
+    dh = Math.round(dw * (27 / 19));
+  }
+  dw = Math.max(10, Math.min(baseDw, dw));
+  dh = Math.max(14, Math.min(baseDh, Math.round(dw * (27 / 19))));
+  // 再用最终尺寸反推可容纳行列，保证不越界
+  cols = Math.max(4, Math.floor((areaW - 4 + gap) / (dw + gap)));
+  rows = Math.max(4, Math.floor((areaH - 4 + gap) / (dh + gap)));
+  return { cols, rows, dw, dh, gap, maxShow: cols * rows };
 }
 
-function discardSlotPos(layout, boxX, flatIndex, dw, dh) {
-  const idx = flatIndex - layout.startIdx;
-  if (idx < 0) return null;
-  const col = idx % layout.cols;
-  const row = Math.floor(idx / layout.cols);
-  return {
-    x: boxX + 6 + col * (dw + layout.gap),
-    y: layout.startY + row * (dh + layout.gap)
+function buildSideDiscardLayout(boxX, boxY, boxW, boxH, pool) {
+  const focus = discardFocusSize();
+  const midW = Math.max(focus.dw + 20, Math.min(boxW * 0.3, boxW * 0.36));
+  const sideW = Math.max(72, (boxW - midW) / 2);
+  const left = {
+    side: "left",
+    x: boxX + 6,
+    y: boxY + 6,
+    w: sideW - 8,
+    h: boxH - 12
   };
+  const right = {
+    side: "right",
+    x: boxX + boxW - sideW + 2,
+    y: boxY + 6,
+    w: sideW - 8,
+    h: boxH - 12
+  };
+  left.grid = fitSideDiscardGrid(left.w, left.h, pool.dw, pool.dh);
+  right.grid = fitSideDiscardGrid(right.w, right.h, pool.dw, pool.dh);
+  return {
+    left,
+    right,
+    mid: {
+      x: boxX + sideW,
+      w: midW,
+      cx: boxX + boxW / 2,
+      cy: boxY + boxH / 2
+    }
+  };
+}
+
+function sideSlotPos(area, flatIndex) {
+  const g = area.grid;
+  if (flatIndex < 0 || flatIndex >= g.maxShow) return null;
+  const col = flatIndex % g.cols;
+  const row = Math.floor(flatIndex / g.cols);
+  // 左侧从右往左填，视觉上向中间聚拢；右侧从左往右填
+  const drawCol = area.side === "left" ? g.cols - 1 - col : col;
+  const x = area.x + drawCol * (g.dw + g.gap);
+  const startY = area.y + Math.max(0, (area.h - (g.rows * (g.dh + g.gap) - g.gap)) / 2);
+  const y = startY + row * (g.dh + g.gap);
+  return { x, y, dw: g.dw, dh: g.dh };
 }
 
 function drawDiscardPool(g) {
@@ -947,7 +1001,8 @@ function drawDiscardPool(g) {
 
   syncDiscardAnim(g);
 
-  const { dw, dh } = discardTileSize();
+  const pool = discardPoolSize();
+  const focusSz = discardFocusSize();
   const tiles = listDiscardTiles(g);
   if (!tiles.length) {
     ctx.textAlign = "center";
@@ -981,61 +1036,84 @@ function drawDiscardPool(g) {
     spreading[anim.spread[i].key] = anim.spread[i];
   }
 
-  const layout = discardGridLayout(boxX, boxY, boxW, boxH, dw, dh, tiles.length);
-  const centerX = boxX + boxW / 2 - dw / 2;
-  const centerY = boxY + boxH / 2 - dh / 2;
-  const FLY_MS = 280;
-  const SPREAD_MS = 340;
+  const sides = buildSideDiscardLayout(boxX, boxY, boxW, boxH, pool);
+  // 微弱左右收纳区提示
+  fillRound(sides.left.x - 2, sides.left.y - 2, sides.left.w + 4, sides.left.h + 4, 10, "rgba(0,0,0,.12)");
+  fillRound(sides.right.x - 2, sides.right.y - 2, sides.right.w + 4, sides.right.h + 4, 10, "rgba(0,0,0,.12)");
 
-  // 1) 已落河牌（不含仍在中央聚焦的最新一张；散开中的走插值）
-  for (let i = layout.startIdx; i < tiles.length; i++) {
+  const leftTiles = [];
+  const rightTiles = [];
+  for (let i = 0; i < tiles.length; i++) {
     const item = tiles[i];
     if (item.key === focusKey) continue;
-    const slot = discardSlotPos(layout, boxX, i, dw, dh);
-    if (!slot) continue;
-    const sp = spreading[item.key];
-    let x = slot.x;
-    let y = slot.y;
-    let scale = 1;
-    if (sp) {
-      const p = easeOutCubic((now - sp.t0) / SPREAD_MS);
-      const fromX = sp.fromX;
-      const fromY = sp.fromY;
-      x = fromX + (slot.x - fromX) * p;
-      y = fromY + (slot.y - fromY) * p;
-      // 从中央略大收到牌河尺寸
-      scale = 1.18 - 0.18 * p;
-      if (p >= 1) {
-        // 完成的散开项下一帧清理
-        sp.done = true;
-      }
-    }
-    const sw = dw * scale;
-    const sh = dh * scale;
-    T.drawFace(ctx, item.t, x + (dw - sw) / 2, y + (dh - sh) / 2, sw, sh, {});
+    if (item.side === "left") leftTiles.push(item);
+    else rightTiles.push(item);
   }
-  anim.spread = (anim.spread || []).filter((s) => !s.done && now - s.t0 < SPREAD_MS + 40);
 
-  // 2) 最新出牌：从座位飞入桌面正中，停留到下一家再出牌
+  function drawSideTiles(area, list) {
+    const maxShow = area.grid.maxShow;
+    const startIdx = Math.max(0, list.length - maxShow);
+    for (let i = startIdx; i < list.length; i++) {
+      const item = list[i];
+      const slotIndex = i - startIdx;
+      const slot = sideSlotPos(area, slotIndex);
+      if (!slot) continue;
+      const sp = spreading[item.key];
+      let x = slot.x;
+      let y = slot.y;
+      let dw = slot.dw;
+      let dh = slot.dh;
+      if (sp) {
+        const p = easeOutCubic((now - sp.t0) / 360);
+        const fromDw = sp.fromDw || focusSz.dw;
+        const fromDh = sp.fromDh || focusSz.dh;
+        const fromX = sp.fromX;
+        const fromY = sp.fromY;
+        x = fromX + (slot.x - fromX) * p;
+        y = fromY + (slot.y - fromY) * p;
+        // 从中央 1.5 倍收到收纳 1 倍
+        dw = fromDw + (slot.dw - fromDw) * p;
+        dh = fromDh + (slot.dh - fromDh) * p;
+        if (p >= 1) sp.done = true;
+      }
+      T.drawFace(ctx, item.t, x, y, dw, dh, {});
+    }
+  }
+
+  drawSideTiles(sides.left, leftTiles);
+  drawSideTiles(sides.right, rightTiles);
+  anim.spread = (anim.spread || []).filter((s) => !s.done && now - s.t0 < 420);
+
+  // 最新出牌：飞入正中（1.5 倍），待下家出牌后再散向对应左右收纳区
   if (focusKey && anim.focusTile != null) {
     const born = anim.focusBorn || now;
-    const p = easeOutCubic((now - born) / FLY_MS);
+    const p = easeOutCubic((now - born) / 280);
+    const centerX = sides.mid.cx - focusSz.dw / 2;
+    const centerY = sides.mid.cy - focusSz.dh / 2;
     const fromX = anim.focusFromX != null ? anim.focusFromX : centerX;
     const fromY = anim.focusFromY != null ? anim.focusFromY : centerY;
     const x = fromX + (centerX - fromX) * p;
     const y = fromY + (centerY - fromY) * p;
-    const pulse = p >= 1 ? 1 + 0.04 * Math.sin(now / 220) : 1.05 + 0.15 * p;
-    const sw = dw * 1.15 * pulse;
-    const sh = dh * 1.15 * pulse;
+    const pulse = p >= 1 ? 1 + 0.03 * Math.sin(now / 220) : 0.92 + 0.1 * p;
+    const sw = focusSz.dw * pulse;
+    const sh = focusSz.dh * pulse;
     fillRound(
-      x + (dw - sw) / 2 - 3,
-      y + (dh - sh) / 2 - 3,
+      x + (focusSz.dw - sw) / 2 - 3,
+      y + (focusSz.dh - sh) / 2 - 3,
       sw + 6,
       sh + 6,
       6,
       "rgba(232,184,75,.28)"
     );
-    T.drawFace(ctx, anim.focusTile, x + (dw - sw) / 2, y + (dh - sh) / 2, sw, sh, {});
+    T.drawFace(
+      ctx,
+      anim.focusTile,
+      x + (focusSz.dw - sw) / 2,
+      y + (focusSz.dh - sh) / 2,
+      sw,
+      sh,
+      {}
+    );
   }
 }
 
