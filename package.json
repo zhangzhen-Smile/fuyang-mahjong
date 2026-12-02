@@ -4,7 +4,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "echo \"No tests configured\""
+    "test": "node test/hu-win-methods.test.js"
   },
   "keywords": [],
   "author": "",

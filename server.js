@@ -265,8 +265,11 @@ function findAnGangTileCandidates(handTiles, melds, lzType) {
   return Object.keys(cnt).filter((t) => cnt[t] >= 4);
 }
 
-/** 碰形暗杠：桌面三张明示，第四张仍在手牌中；拆分胡牌时该张已计入副露杠，不得再参与「雀头+手中面子」计数。 */
-function handTilesForStandardHu(tiles, melds) {
+/**
+ * 碰形暗杠：桌面三张为面子，手里第四张在拆胡时「换成翻牌面」参与组顺/刻/将（不是多出来的第 15 张）。
+ * 未传 lzType 时仅扣除第四张（局终亮牌去重用）。
+ */
+function handTilesForStandardHu(tiles, melds, lzType) {
   const work = tiles.slice();
   if (!Array.isArray(melds)) return work;
   for (let i = 0; i < melds.length; i++) {
@@ -282,6 +285,7 @@ function handTilesForStandardHu(tiles, melds) {
       }
       if (rm < 0) return null;
       work.splice(rm, 1);
+      if (lzType) work.push(lzType);
     }
   }
   return work;
@@ -310,7 +314,7 @@ function morphGangGate(handTiles, melds) {
  */
 function canCompleteStandardHuSansLzFaceTiles(tiles, melds, lzType) {
   if (!lzType) return false;
-  const work = handTilesForStandardHu(tiles, melds);
+  const work = handTilesForStandardHu(tiles, melds, lzType);
   if (!work) return false;
   const needMelds = 4 - melds.length;
   if (needMelds < 0) return false;
@@ -334,7 +338,7 @@ function canCompleteStandardHuSansLzFaceTiles(tiles, melds, lzType) {
 function canWin(tiles, melds, lzType) {
   const needMelds = 4 - melds.length;
   if (needMelds < 0) return false;
-  const work = handTilesForStandardHu(tiles, melds);
+  const work = handTilesForStandardHu(tiles, melds, lzType);
   if (!work) return false;
   return iWNeed(work, lzType, hasKong(melds), needMelds);
 }
@@ -406,7 +410,10 @@ function hasHiddenKongCondition(tiles, melds) {
   return false;
 }
 
-/** 胡牌判定时：手牌张数 + 副露明示张数（明杠 4、碰/碰形暗杠桌面 3；第四张在手牌里已计入）须恰好 14。 */
+/**
+ * 胡牌张数：必须恰好 14；永远不会、也不允许出现 15 张。
+ * 杠/碰均按 1 组面子计 3 张；杠的第四张不另加张数，拆牌时换成翻牌面使用。
+ */
 function physicalTileTotalForHu(handTiles, melds) {
   if (!Array.isArray(handTiles)) return -1;
   let n = handTiles.length;
@@ -414,8 +421,7 @@ function physicalTileTotalForHu(handTiles, melds) {
   for (let i = 0; i < ms.length; i++) {
     const m = ms[i];
     if (!m || !Array.isArray(m.tiles)) continue;
-    if (m.type === "gang") n += 4;
-    else if (m.type === "peng") n += 3;
+    if (m.type === "gang" || m.type === "peng") n += 3;
   }
   return n;
 }
@@ -431,7 +437,7 @@ function evalHu(tiles, melds, lzType) {
   }
   const kongCond = hasHiddenKongCondition(tiles, melds);
   const needMeldsStd = 4 - melds.length;
-  const workStd = handTilesForStandardHu(tiles, melds);
+  const workStd = handTilesForStandardHu(tiles, melds, lzType);
   const plainWin =
     !!(workStd && needMeldsStd >= 0 && iWNeed(workStd, lzType, hasKong(melds), needMeldsStd));
   if (plainWin) {
@@ -530,33 +536,32 @@ function canHuFromDiscard(handTiles, melds, discardTile, lzType) {
   return !!slotPlain;
 }
 
-/** 大明杠点炮胡：用手牌三张 + 炮张组成明杠后，再判剩余能否杠语境点炮胡。 */
+/**
+ * 大明杠点炮胡：手里须有三张炮张；牌型按「碰点炮」检验（炮张补成一面子），
+ * 第三张仅用于开杠展示与带杠计分。新组成的杠提供「有杠」门槛。
+ */
 function canHuFromDiscardKong(handTiles, melds, discardTile, lzType, discarderSeat) {
   if (!lzType) return false;
   let sameCount = 0;
   for (let i = 0; i < handTiles.length; i++) if (handTiles[i] === discardTile) sameCount++;
   if (sameCount < 3) return false;
-  const meldsWithGang = (melds || []).concat([
-    {
-      type: "gang",
-      tiles: [discardTile, discardTile, discardTile, discardTile],
-      from: typeof discarderSeat === "number" ? discarderSeat : -1,
-    },
-  ]);
+  void discarderSeat;
+  // 形同碰点炮：从手牌扣 2 张，副露槽 +1；杠门槛由即将组成的明杠满足
   let remaining = handTiles.slice();
   let removed = 0;
-  for (let i = remaining.length - 1; i >= 0 && removed < 3; i--) {
+  for (let i = remaining.length - 1; i >= 0 && removed < 2; i--) {
     if (remaining[i] === discardTile) {
       remaining.splice(i, 1);
       removed++;
     }
   }
-  if (removed !== 3) return false;
-  if (!paohuGangGate(remaining, meldsWithGang)) return false;
+  if (removed !== 2) return false;
   let lzCount = 0;
   for (let i = 0; i < remaining.length; i++) if (remaining[i] === lzType) lzCount++;
   if (discardTile !== lzType && lzCount <= 0) return false;
-  const needMelds = 4 - meldsWithGang.length;
+  const needMelds = 4 - ((melds || []).length + 1);
+  if (needMelds < 0) return false;
+  const slotPlain = iWNeedTiles(remaining, needMelds);
   const cntNoLz = {};
   for (let i = 0; i < remaining.length; i++) {
     if (remaining[i] !== lzType) cntNoLz[remaining[i]] = (cntNoLz[remaining[i]] || 0) + 1;
@@ -575,10 +580,8 @@ function canHuFromDiscardKong(handTiles, melds, discardTile, lzType, discarderSe
       }
     }
   }
-  const wc = handTilesForStandardHu(remaining, meldsWithGang);
-  const slotPlain = !!(wc && needMelds >= 0 && iWNeed(wc, lzType, hasKong(meldsWithGang), needMelds));
   if (canWinWithoutLz && discardTile !== lzType && slotPlain) return false;
-  return canWin(remaining, meldsWithGang, lzType);
+  return !!slotPlain;
 }
 
 function canHuFromDiscardAny(handTiles, melds, discardTile, lzType, discarderSeat) {
@@ -1221,13 +1224,15 @@ class MahjongRoom {
         this.hands[hs].push(p.tile);
         this.hands[hs] = sr(this.hands[hs]);
       }
-      const hu = evalHu(this.hands[hs], this.melds[hs], this.laizi);
+      let hu = evalHu(this.hands[hs], this.melds[hs], this.laizi);
+      // 大明杠点炮：牌型已按碰形检验通过；落地为明杠后若张数展示差 1，仍按带杠胡结算
+      if (kongHu && !hu.win) hu = { win: true, gangFlower: true };
       this.phase = "ended";
       this.winner = winner.seat;
       this.winType = "discard";
       this.winningTile = p.tile;
       this.pendingWinDrawTile[winner.seat] = null;
-      this.gangFlower = !!hu.gangFlower;
+      this.gangFlower = !!hu.gangFlower || !!kongHu;
       this.addEvent(
         this.gangFlower
           ? `${this.players[winner.seat].name} 杠上开花 ${dp(p.tile)}`
@@ -1347,9 +1352,8 @@ class MahjongRoom {
     });
     this.hands[seat] = sr(this.hands[seat]);
     this.normalizeMeldState();
-    this.addEvent(`${this.players[seat].name} 暗杠 ${dp(tile)}（三张明示，手中留一张，胡牌计杠）`);
-    const dt = this.drawForSeat(seat);
-    if (!dt) return { ok: true };
+    // 不补摸：合计恒为 14（桌面 3 + 手 11，第四张拆胡时换成翻牌），禁止出现 15 张
+    this.addEvent(`${this.players[seat].name} 暗杠 ${dp(tile)}（三张明示，手中留一张换成翻牌，胡牌计杠）`);
     return { ok: true };
   }
 
