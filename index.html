@@ -598,6 +598,7 @@ body{
 .die.sm{width:36px;height:36px;border-radius:8px;box-shadow:0 1px 0 #a88858,0 2px 0 #8a6f48,0 4px 8px rgba(0,0,0,.3)}
 .die.sm .pip{width:6px;height:6px}
 .die.sm .p1{left:6px;top:6px}.die.sm .p2{left:6px;top:15px}.die.sm .p3{right:6px;top:6px}
+.die.sm .p4{left:50%;top:50%;transform:translate(-50%,-50%)}
 .die.sm .p5{right:6px;bottom:6px}.die.sm .p6{right:6px;top:15px}.die.sm .p7{left:6px;bottom:6px}
 .die.rolling{animation:dieTumble .85s cubic-bezier(.15,.75,.25,1)}
 @keyframes dieTumble{
@@ -615,8 +616,8 @@ body{
 .die .p4{left:50%;top:50%;transform:translate(-50%,-50%)}
 .die .p5{right:10px;bottom:10px}.die .p6{right:10px;top:24px}.die .p7{left:10px;bottom:10px}
 .die[data-v="1"] .p4{display:block}
-.die[data-v="2"] .p1,.die[data-v="2"] .p7{display:block}
-.die[data-v="3"] .p1,.die[data-v="3"] .p4,.die[data-v="3"] .p7{display:block}
+.die[data-v="2"] .p1,.die[data-v="2"] .p5{display:block}
+.die[data-v="3"] .p1,.die[data-v="3"] .p4,.die[data-v="3"] .p5{display:block}
 .die[data-v="4"] .p1,.die[data-v="4"] .p3,.die[data-v="4"] .p5,.die[data-v="4"] .p7{display:block}
 .die[data-v="5"] .p1,.die[data-v="5"] .p3,.die[data-v="5"] .p4,.die[data-v="5"] .p5,.die[data-v="5"] .p7{display:block}
 .die[data-v="6"] .p1,.die[data-v="6"] .p3,.die[data-v="6"] .p2,.die[data-v="6"] .p6,.die[data-v="6"] .p5,.die[data-v="6"] .p7{display:block}
