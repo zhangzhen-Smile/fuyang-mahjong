@@ -1,4 +1,13 @@
 module.exports = {
+  /** 微信云托管 / 云开发环境 ID */
+  CLOUD_ENV: "cloud1-d9gtg5jmw8dfae02a",
+  /** 云托管服务名（控制台创建服务时保持一致） */
+  CLOUD_SERVICE: "mahjong",
+  /** WebSocket 路径，需与云托管服务监听路径一致 */
+  CLOUD_WS_PATH: "/",
+  /** true：小游戏经 wx.cloud.connectContainer 联机；false：直连 WS_URL（本地调试） */
+  USE_CLOUD: true,
+  /** 非云模式或网页兜底地址 */
   WS_URL: "wss://fuyang-mahjong.onrender.com",
   WEB_ORIGIN: "https://fuyang-mahjong.onrender.com",
   ATLAS: {

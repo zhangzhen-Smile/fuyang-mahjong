@@ -1620,6 +1620,13 @@ function wsError(client, message) {
 
 const server = http.createServer((req, res) => {
   const rawPath = String(req.url || "/").split("?")[0].split("#")[0];
+  // 云托管健康检查 / 探活
+  if (rawPath === "/health" || rawPath === "/healthz") {
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end("ok");
+    return;
+  }
   const target = rawPath === "/" ? "/index.html" : rawPath;
   const fp = path.join(__dirname, target);
   if (!fp.startsWith(__dirname)) {

@@ -1,0 +1,11 @@
+node_modules
+.git
+minigame
+test
+docs
+*.md
+.cursor
+project.config.json
+project.private.config.json
+container.config.json
+cloudbaserc.json

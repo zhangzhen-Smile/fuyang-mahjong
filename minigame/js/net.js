@@ -5,12 +5,14 @@ function createNet(handlers) {
   const net = {
     sock: null,
     connected: false,
+    connecting: false,
     reconnectAttempt: 0,
     reconnectTimer: null,
     heartbeatTimer: null,
     lastPongAt: 0,
     pending: [],
-    manualClose: false
+    manualClose: false,
+    connectSeq: 0
   };
 
   function emit(type, payload) {
@@ -64,6 +66,55 @@ function createNet(handlers) {
     }
   }
 
+  function bindSocket(sock, seq) {
+    net.sock = sock;
+
+    sock.onOpen(() => {
+      if (net.connectSeq !== seq || net.sock !== sock) return;
+      net.connecting = false;
+      net.connected = true;
+      net.reconnectAttempt = 0;
+      emit("status", config.USE_CLOUD ? "云托管已连接" : "已连接");
+      startHeartbeat();
+      flushPending();
+      emit("open");
+    });
+
+    sock.onClose(() => {
+      if (net.connectSeq !== seq || net.sock !== sock) return;
+      net.connecting = false;
+      net.connected = false;
+      stopHeartbeat();
+      net.sock = null;
+      if (net.manualClose) {
+        emit("status", "已断开");
+        return;
+      }
+      scheduleReconnect("连接断开");
+      emit("close");
+    });
+
+    sock.onError(() => {
+      if (net.connectSeq !== seq || net.sock !== sock) return;
+      emit("status", "连接异常");
+    });
+
+    sock.onMessage((res) => {
+      if (net.connectSeq !== seq || net.sock !== sock) return;
+      let m;
+      try {
+        m = JSON.parse(res.data);
+      } catch (_e) {
+        return;
+      }
+      if (m.type === "pong") {
+        net.lastPongAt = Date.now();
+        return;
+      }
+      emit("message", m);
+    });
+  }
+
   function send(type, payload) {
     const msg = { type, payload: payload || {} };
     if (!net.connected || !net.sock) {
@@ -83,6 +134,50 @@ function createNet(handlers) {
     }
   }
 
+  function connectDirect(seq) {
+    const sock = wx.connectSocket({
+      url: config.WS_URL
+    });
+    bindSocket(sock, seq);
+  }
+
+  function connectCloud(seq) {
+    if (!wx.cloud || typeof wx.cloud.connectContainer !== "function") {
+      emit("status", "云托管 API 不可用，请升级基础库");
+      net.connecting = false;
+      scheduleReconnect("云 API 不可用");
+      return;
+    }
+    const req = wx.cloud.connectContainer({
+      config: { env: config.CLOUD_ENV },
+      service: config.CLOUD_SERVICE,
+      path: config.CLOUD_WS_PATH || "/"
+    });
+    const finish = (res) => {
+      if (net.connectSeq !== seq) return;
+      const sock = res && res.socketTask;
+      if (!sock) {
+        net.connecting = false;
+        emit("status", "云托管连接失败");
+        scheduleReconnect("无 socketTask");
+        return;
+      }
+      bindSocket(sock, seq);
+    };
+    if (req && typeof req.then === "function") {
+      req.then(finish).catch((err) => {
+        if (net.connectSeq !== seq) return;
+        net.connecting = false;
+        console.warn("[cloud] connectContainer fail", err);
+        emit("status", "云托管连接失败");
+        scheduleReconnect("connectContainer 失败");
+      });
+      return;
+    }
+    // 兼容回调风格（若基础库未返回 Promise）
+    finish(req);
+  }
+
   function connect(force) {
     if (!force && net.sock && (net.connected || net.connecting)) return;
     clearReconnect();
@@ -93,56 +188,11 @@ function createNet(handlers) {
     }
     net.connecting = true;
     net.connected = false;
-    emit("status", "连接中…");
-    const sock = wx.connectSocket({
-      url: config.WS_URL
-    });
-    net.sock = sock;
-
-    sock.onOpen(() => {
-      if (net.sock !== sock) return;
-      net.connecting = false;
-      net.connected = true;
-      net.reconnectAttempt = 0;
-      emit("status", "已连接");
-      startHeartbeat();
-      flushPending();
-      emit("open");
-    });
-
-    sock.onClose(() => {
-      if (net.sock !== sock) return;
-      net.connecting = false;
-      net.connected = false;
-      stopHeartbeat();
-      net.sock = null;
-      if (net.manualClose) {
-        emit("status", "已断开");
-        return;
-      }
-      scheduleReconnect("连接断开");
-      emit("close");
-    });
-
-    sock.onError(() => {
-      if (net.sock !== sock) return;
-      emit("status", "连接异常");
-    });
-
-    sock.onMessage((res) => {
-      if (net.sock !== sock) return;
-      let m;
-      try {
-        m = JSON.parse(res.data);
-      } catch (_e) {
-        return;
-      }
-      if (m.type === "pong") {
-        net.lastPongAt = Date.now();
-        return;
-      }
-      emit("message", m);
-    });
+    net.connectSeq += 1;
+    const seq = net.connectSeq;
+    emit("status", config.USE_CLOUD ? "连接云托管…" : "连接中…");
+    if (config.USE_CLOUD) connectCloud(seq);
+    else connectDirect(seq);
   }
 
   function close() {

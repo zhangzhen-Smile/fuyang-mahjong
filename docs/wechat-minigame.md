@@ -1,28 +1,34 @@
-# 微信小游戏与网页版联通
+# 微信小游戏与云托管联通
 
-AppID `wxdca083022bf2142f` 为**小游戏**账号，不能使用小程序 `web-view`。工程目录为 [`minigame/`](../minigame/)。
+AppID `wxdca083022bf2142f` 为**小游戏**账号。工程目录为 [`minigame/`](../minigame/)。
 
-## 架构
+## 架构（云开发版）
 
 ```text
-网页浏览器  --wss-->  fuyang-mahjong.onrender.com  <--wss--  微信小游戏
-                         (server.js 同一房间)
+微信小游戏  -- wx.cloud.connectContainer -->  云托管服务 mahjong
+              env: cloud1-d9gtg5jmw8dfae02a     (server.js)
+网页浏览器  -- 公网域名 / 同服务 HTTP+WS ----^
 ```
 
-- 网页：根目录 `index.html`
-- 小游戏：`minigame/`（Canvas + `wx.connectSocket`）
-- 协议相同：`createRoom` / `joinRoom` / `startGame` / `action*` / `reconnect` / `ping`
+- 小游戏：`minigame/`（Canvas + 云托管 WebSocket）
+- 服务：根目录 `server.js`，Docker 部署到云托管
+- 协议不变：`createRoom` / `joinRoom` / `startGame` / `action*` / `reconnect` / `ping`
 
-## 后台配置
+## 配置
 
-- **socket 合法域名**：`wss://fuyang-mahjong.onrender.com`
+| 项 | 值 |
+|----|-----|
+| 云环境 ID | `cloud1-d9gtg5jmw8dfae02a` |
+| 服务名 | `mahjong` |
+| WS path | `/` |
+| 探活 | `GET /health` |
+
+见 [`minigame/js/config.js`](../minigame/js/config.js)。本地直连可设 `USE_CLOUD: false`。
 
 ## 双端一起改
 
 | 改什么 | 改哪里 |
 |--------|--------|
-| 规则、结算、房间协议 | `server.js`（部署 Render） |
+| 规则、结算、房间协议 | `server.js`（部署云托管） |
 | 网页 UI | `index.html` |
 | 小游戏 UI/操作手感 | `minigame/js/*` |
-
-协议字段变更时，网页与小游戏客户端需同步调整发送/解析逻辑。
